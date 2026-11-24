@@ -364,6 +364,16 @@ def _fs_state(page):
     })""")
 
 
+def _exit_fullscreen(page, how):
+    if how == "button":
+        page.click(FS_BTN)
+    elif how == "escape":
+        page.keyboard.press("Escape")
+    else:  # the browser ends native full screen on its own
+        page.evaluate("() => document.exitFullscreen()")
+    _wait_mode(page, None)
+
+
 def _wait_mode(page, mode):
     page.wait_for_function(
         "(m) => window.__merlinPdfTest && window.__merlinPdfTest.fullscreen === m",
@@ -497,10 +507,15 @@ class TestPdfFullscreenNative:
         assert page.text_content(".pdf-counter").startswith("2 ")
         page.close()
 
-    @pytest.mark.parametrize("width", [1600, 2560])
-    def test_viewport_center_kept(self, browser_context, test_files, width):
+    @pytest.mark.parametrize(
+        "width,exit_by",
+        [(1600, "button"), (2560, "button"), (1600, "escape"), (1600, "browser")],
+    )
+    def test_viewport_center_kept(self, browser_context, test_files, width, exit_by):
         """The text at the center of the viewport (where the reader reads)
-        stays there across the toggle, even when the page grows a lot."""
+        stays there across the toggle, even when the page grows a lot, and
+        whatever ends full screen: the button, Escape, or the browser itself
+        (a system gesture, its own UI), simulated by document.exitFullscreen."""
         ctx, url = browser_context
         page = _open_pdf(
             ctx,
@@ -516,8 +531,7 @@ class TestPdfFullscreenNative:
         during = page.evaluate(CENTER_IN_PAGE)
         assert during["page"] == before["page"]
         assert abs(during["within"] - before["within"]) < 0.02, (before, during)
-        page.click(FS_BTN)
-        _wait_mode(page, None)
+        _exit_fullscreen(page, exit_by)
         page.wait_for_timeout(100)
         after = page.evaluate(CENTER_IN_PAGE)
         assert after["page"] == before["page"]
@@ -600,7 +614,8 @@ class TestPdfFullscreenPseudo:
         assert _fs_state(page)["lock"] is False
         page.close()
 
-    def test_viewport_center_kept(self, pseudo_context, test_files):
+    @pytest.mark.parametrize("exit_by", ["button", "escape"])
+    def test_viewport_center_kept(self, pseudo_context, test_files, exit_by):
         # Wide, so the page grows a lot and the short fixture has room to
         # scroll (at phone width the taller viewport clamps at the bottom).
         ctx, url = pseudo_context
@@ -617,8 +632,7 @@ class TestPdfFullscreenPseudo:
         during = page.evaluate(CENTER_IN_PAGE)
         assert during["page"] == before["page"]
         assert abs(during["within"] - before["within"]) < 0.02, (before, during)
-        page.click(FS_BTN)
-        _wait_mode(page, None)
+        _exit_fullscreen(page, exit_by)
         after = page.evaluate(CENTER_IN_PAGE)
         assert after["page"] == before["page"]
         assert abs(after["within"] - before["within"]) < 0.02, (before, after)
