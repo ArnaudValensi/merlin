@@ -975,6 +975,55 @@
     }
 }
 
+/* PDF full screen (files-pdf.js, createFullscreen). Native: the wrapper is
+   the fullscreen element; the browser sizes it to the screen. The theme
+   background is set explicitly: in the normal view .file-content shows
+   through, here nothing does and the browser would paint black. */
+.pdf-preview:fullscreen {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--bg-primary);
+}
+.pdf-preview:-webkit-full-screen {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--bg-primary);
+}
+
+/* Pseudo full screen, where the browser refuses element full screen (iPhone
+   Safari only allows it on <video>): the element is pinned over the whole
+   viewport, above the dashboard chrome (topbar, sidebar, dropdowns) but
+   under the toasts, and the page behind it stops scrolling. The browser's
+   own bar stays visible; as an installed PWA it reads as real full screen.
+   Kept generic so other previews can use it later. */
+.is-pseudo-fullscreen {
+    position: fixed;
+    top: 0;
+    right: 0;
+    left: 0;
+    width: auto;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0;
+    border-radius: 0;
+    background: var(--bg-primary);
+    z-index: 350;
+}
+.is-pseudo-fullscreen .pdf-scroll {
+    overscroll-behavior: contain;
+}
+html.pseudo-fullscreen-lock,
+html.pseudo-fullscreen-lock body {
+    overflow: hidden;
+}
+
+.pdf-zoom .pdf-fullscreen-btn svg {
+    display: block;
+}
+
 /* Binary file info */
 .binary-info {
     display: flex;

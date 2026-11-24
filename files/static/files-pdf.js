@@ -27,6 +27,17 @@ const DPR_CAP = 2; // cap retina backing-store cost
 const RERENDER_DEBOUNCE_MS = 150;
 const MIN_PREVIEW_HEIGHT = 320; // px, matches the CSS min-height
 
+// Inline SVG icons for the full screen button: four outward corners to
+// enter, four inward corners to exit.
+const ICON_ENTER_FULLSCREEN =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
+const ICON_EXIT_FULLSCREEN =
+    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" ' +
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>';
+
 // Test-mode handle: enables window.__merlinPdfTest for Playwright assertions.
 // Initialised to null so tests can `=== null` whether or not a PDF has mounted.
 if (new URLSearchParams(window.location.search).get('test') === '1') {
@@ -71,6 +82,10 @@ async function renderPdfPreview(info, container) {
     zoomIn.type = 'button';
     zoomIn.textContent = '+';
     zoomIn.setAttribute('aria-label', 'Zoom in');
+    const fullscreenBtn = document.createElement('button');
+    fullscreenBtn.type = 'button';
+    fullscreenBtn.className = 'pdf-fullscreen-btn';
+    zoom.appendChild(fullscreenBtn);
     zoom.appendChild(zoomOut);
     zoom.appendChild(zoomIn);
     wrapper.appendChild(zoom);
@@ -101,10 +116,19 @@ async function renderPdfPreview(info, container) {
         throw err;
     }
 
-    await mountDocument(wrapper, scrollEl, pagesEl, counter, zoomOut, zoomIn, doc);
+    await mountDocument(wrapper, scrollEl, pagesEl, counter, zoomOut, zoomIn, fullscreenBtn, doc);
 }
 
-async function mountDocument(wrapper, scrollEl, pagesEl, counter, zoomOut, zoomIn, doc) {
+async function mountDocument(
+    wrapper,
+    scrollEl,
+    pagesEl,
+    counter,
+    zoomOut,
+    zoomIn,
+    fullscreenBtn,
+    doc,
+) {
     const numPages = doc.numPages;
 
     // Read page 1 to size placeholders. Most PDFs are uniform; each page's real
@@ -118,6 +142,7 @@ async function mountDocument(wrapper, scrollEl, pagesEl, counter, zoomOut, zoomI
         scrollEl,
         pagesEl,
         counter,
+        fullscreenBtn,
         numPages,
         pageWidthPts: unscaled.width,
         globalAspect: unscaled.height / unscaled.width, // h / w
@@ -131,6 +156,11 @@ async function mountDocument(wrapper, scrollEl, pagesEl, counter, zoomOut, zoomI
         rerenderTimer: null,
         scrollRaf: null,
         destroyed: false,
+        // full screen: null, 'native' or 'pseudo' (see createFullscreen)
+        fullscreen: null,
+        fullscreenCtl: null,
+        pendingAnchor: null, // reading position captured before a toggle
+        onFullscreenKey: null, // capture-phase Escape while full screen is up
         // pinch state
         pinchStartDist: 0,
         pinchStartZoom: 1,
@@ -187,8 +217,16 @@ async function mountDocument(wrapper, scrollEl, pagesEl, counter, zoomOut, zoomI
     );
     state.pages.forEach((p) => state.observer.observe(p.el));
 
+    // Full screen. Whichever of the wrapper's resize and fullscreenchange
+    // arrives first applies the new layout (with the reading position
+    // anchored); the other one then finds the state already in sync.
+    state.fullscreenCtl = createFullscreen(wrapper, (mode) => onFullscreenChange(state, mode));
+    renderFullscreenButton(state);
+    fullscreenBtn.addEventListener('click', () => toggleFullscreen(state));
+
     // Re-fit on panel resize / device rotation.
     state.resizeObserver = new ResizeObserver(() => {
+        if (state.fullscreenCtl.sync()) return;
         computeFitScale(state);
         relayout(state);
     });
@@ -228,7 +266,8 @@ function cssScale(state) {
 }
 
 function fitToViewport(state) {
-    if (state.destroyed) return;
+    // In full screen the wrapper is the whole screen (CSS), no measured height.
+    if (state.destroyed || state.fullscreen) return;
     const top = state.wrapper.getBoundingClientRect().top + window.scrollY;
     const height = Math.max(MIN_PREVIEW_HEIGHT, Math.floor(window.innerHeight - top));
     state.wrapper.style.height = height + 'px';
@@ -236,7 +275,10 @@ function fitToViewport(state) {
 
 function computeFitScale(state) {
     const avail = (state.scrollEl.clientWidth || 1) - 24; // side margins
-    const maxWidth = Math.min(Math.max(avail, 1), MAX_PAGE_CSS_WIDTH);
+    // The 900 px cap keeps a desktop panel readable; full screen lifts it so
+    // the page takes the whole width of the screen.
+    const cap = state.fullscreen ? Infinity : MAX_PAGE_CSS_WIDTH;
+    const maxWidth = Math.min(Math.max(avail, 1), cap);
     state.fitScale = Math.max(0.1, maxWidth / state.pageWidthPts);
 }
 
@@ -383,7 +425,10 @@ function onKeyDown(state, e) {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) {
         return;
     }
-    if (e.key === '+' || e.key === '=') {
+    if (e.key === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        toggleFullscreen(state);
+    } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         applyZoom(state, ZOOM_STEP);
     } else if (e.key === '-' || e.key === '_') {
@@ -461,6 +506,230 @@ function onTouchEnd(state, e) {
 }
 
 // ---------------------------------------------------------------------------
+// Full screen
+// ---------------------------------------------------------------------------
+
+// Full screen for one element, with no knowledge of what it shows (so it can
+// move to a shared helper for other previews). Two mechanisms:
+//   - native: the Fullscreen API, when the browser allows it on an element;
+//   - pseudo: a class pinning the element over the viewport, plus a scroll
+//     lock on the page behind it. iPhone Safari needs this one: it only lets
+//     a <video> go full screen, never a <div>, and reports fullscreenEnabled
+//     false. A native request that is rejected falls back to it too.
+// The mode is always derived from reality (document.fullscreenElement), so a
+// native full screen ended by the browser (Escape, a system gesture, its own
+// UI) is seen. onChange(mode, previous) runs on every real change.
+function createFullscreen(el, onChange) {
+    let pseudo = false;
+    let mode = null;
+    let requesting = false;
+    let disposed = false;
+
+    const nativeElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+    const nativeEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+    const current = () => {
+        if (nativeElement() === el) return 'native';
+        return pseudo ? 'pseudo' : null;
+    };
+
+    function setPseudo(on) {
+        pseudo = on;
+        el.classList.toggle('is-pseudo-fullscreen', on);
+        document.documentElement.classList.toggle('pseudo-fullscreen-lock', on);
+    }
+
+    // Returns true when the mode changed (and onChange ran).
+    function sync() {
+        if (disposed) return false;
+        const next = current();
+        if (next === mode) return false;
+        const previous = mode;
+        mode = next;
+        onChange(next, previous);
+        return true;
+    }
+
+    function fallBackToPseudo() {
+        if (disposed || !requesting) return;
+        requesting = false;
+        setPseudo(true);
+        sync();
+    }
+
+    function onNativeChange() {
+        requesting = false;
+        sync();
+    }
+
+    function enter() {
+        if (disposed || mode || requesting) return;
+        if (nativeEnabled()) {
+            const request = el.requestFullscreen || el.webkitRequestFullscreen;
+            if (request) {
+                requesting = true;
+                let result;
+                try {
+                    result = request.call(el);
+                } catch (e) {
+                    fallBackToPseudo();
+                    return;
+                }
+                // Modern browsers return a promise; old WebKit returns nothing
+                // and reports a refusal through webkitfullscreenerror.
+                if (result && typeof result.catch === 'function') {
+                    result.catch(fallBackToPseudo);
+                }
+                return;
+            }
+        }
+        requesting = true;
+        fallBackToPseudo();
+    }
+
+    function exitNative() {
+        const exitFn = document.exitFullscreen || document.webkitExitFullscreen;
+        if (!exitFn) return;
+        try {
+            const result = exitFn.call(document);
+            if (result && typeof result.catch === 'function') result.catch(() => {});
+        } catch (e) {
+            /* already gone */
+        }
+    }
+
+    function exit() {
+        if (disposed) return;
+        if (pseudo) {
+            setPseudo(false);
+            sync();
+        } else if (nativeElement() === el) {
+            exitNative(); // fullscreenchange then syncs
+        }
+    }
+
+    document.addEventListener('fullscreenchange', onNativeChange);
+    document.addEventListener('webkitfullscreenchange', onNativeChange);
+    document.addEventListener('fullscreenerror', fallBackToPseudo);
+    document.addEventListener('webkitfullscreenerror', fallBackToPseudo);
+
+    return {
+        enter,
+        exit,
+        toggle() {
+            if (mode) exit();
+            else enter();
+        },
+        sync,
+        get mode() {
+            return mode;
+        },
+        // Leave whatever full screen is up, without calling onChange: the
+        // owner is going away.
+        dispose() {
+            if (pseudo) setPseudo(false);
+            if (nativeElement() === el) exitNative();
+            disposed = true;
+            mode = null;
+            document.removeEventListener('fullscreenchange', onNativeChange);
+            document.removeEventListener('webkitfullscreenchange', onNativeChange);
+            document.removeEventListener('fullscreenerror', fallBackToPseudo);
+            document.removeEventListener('webkitfullscreenerror', fallBackToPseudo);
+        },
+    };
+}
+
+function toggleFullscreen(state) {
+    if (state.destroyed || !state.fullscreenCtl) return;
+    // Capture the reading position now, before the browser resizes anything.
+    state.pendingAnchor = captureAnchor(state);
+    state.fullscreenCtl.toggle();
+}
+
+function onFullscreenChange(state, mode) {
+    if (state.destroyed) return;
+    const anchor = state.pendingAnchor || captureAnchor(state);
+    state.pendingAnchor = null;
+    state.fullscreen = mode;
+
+    // While full screen is up, Escape belongs to it: a capture listener on
+    // document consumes it before the Files handler (which would go to the
+    // parent directory) can see it.
+    if (mode && !state.onFullscreenKey) {
+        state.onFullscreenKey = (e) => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (state.fullscreenCtl) state.fullscreenCtl.exit();
+        };
+        document.addEventListener('keydown', state.onFullscreenKey, true);
+    } else if (!mode && state.onFullscreenKey) {
+        document.removeEventListener('keydown', state.onFullscreenKey, true);
+        state.onFullscreenKey = null;
+    }
+
+    if (mode) {
+        state.wrapper.style.height = '';
+    } else {
+        fitToViewport(state);
+    }
+    computeFitScale(state);
+    relayout(state);
+    restoreAnchor(state, anchor);
+    renderFullscreenButton(state);
+    updateCounter(state);
+    updateTestHandle(state);
+}
+
+function renderFullscreenButton(state) {
+    const on = !!state.fullscreen;
+    const btn = state.fullscreenBtn;
+    btn.innerHTML = on ? ICON_EXIT_FULLSCREEN : ICON_ENTER_FULLSCREEN;
+    btn.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
+}
+
+// The reading position, independent of the scale: the page at the top of the
+// viewport (the one the counter shows) and how far into it the top edge is.
+// Restoring it after a relayout keeps that page under the reader even though
+// the page sizes and the viewport height both change.
+function captureAnchor(state) {
+    const el = state.scrollEl;
+    const top = el.scrollTop;
+    // Same rule as updateCounter, so the counter reads the same page after.
+    let page = state.pages[0];
+    for (const p of state.pages) {
+        if (p.el.offsetTop - 16 <= top) page = p;
+        else break;
+    }
+    if (!page) return null;
+    const offset = top - page.el.offsetTop;
+    return {
+        page,
+        // A few pixels above the page's top (the counter's 16 px slack) stay
+        // pixels; inside the page, a fraction of its height.
+        offset,
+        within: offset / (page.el.offsetHeight || 1),
+        // Horizontal center as a fraction, for a page zoomed wider than the
+        // viewport.
+        x: (el.scrollLeft + el.clientWidth / 2) / (el.scrollWidth || 1),
+    };
+}
+
+function restoreAnchor(state, anchor) {
+    if (!anchor) return;
+    const el = state.scrollEl;
+    const pageTop = anchor.page.el.offsetTop;
+    const delta = anchor.offset < 0 ? anchor.offset : anchor.within * anchor.page.el.offsetHeight;
+    el.scrollTop = Math.max(0, pageTop + delta);
+    el.scrollLeft = Math.max(0, anchor.x * el.scrollWidth - el.clientWidth / 2);
+}
+
+function isFullscreen() {
+    return !!(ctx && ctx.fullscreen);
+}
+
+// ---------------------------------------------------------------------------
 // Page counter
 // ---------------------------------------------------------------------------
 
@@ -503,6 +772,9 @@ function updateTestHandle(state) {
         get zoomFactor() {
             return state.zoomFactor;
         },
+        get fullscreen() {
+            return state.fullscreen;
+        },
     };
 }
 
@@ -522,6 +794,12 @@ function disposePdfContext() {
         if (state.onKeyDown) {
             document.removeEventListener('keydown', state.onKeyDown);
         }
+        // Leaving the document always leaves full screen: no stuck overlay,
+        // scroll lock or native full screen on the listing.
+        if (state.onFullscreenKey) {
+            document.removeEventListener('keydown', state.onFullscreenKey, true);
+        }
+        if (state.fullscreenCtl) state.fullscreenCtl.dispose();
         for (const page of state.pages) {
             if (page.renderTask) {
                 try {
@@ -549,4 +827,7 @@ function disposePdfContext() {
 window.merlinPdf = {
     renderPdfPreview,
     disposePdfContext,
+    // files.js asks this before treating Escape and the arrow keys as its own
+    // (going to the parent, switching to a sibling file).
+    isFullscreen,
 };

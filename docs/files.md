@@ -74,6 +74,20 @@ and textures, and since glTF is Y-up and in meters, the model is stood
 upright on Z and its dimensions converted to mm. A `.gltf` loads its
 `.bin` and textures from the same folder.
 
+PDFs render page by page with pdf.js, the same on desktop and on a phone
+(no reliance on the browser's own PDF viewer), and only the pages near
+the screen are drawn, so a long document stays light. The page fits the
+width of the panel, up to 900 px wide on a large screen. Zoom with the
+**-** and **+** buttons at the bottom right, the `+` and `-` keys,
+ctrl+wheel, a pinch or a double tap. A pill at the top right shows the
+current page out of the total.
+
+To read a PDF full screen, press the full screen button (left of **-**)
+or the `f` key: the document fills the screen, the page as wide as the
+screen, and your zoom and the page you were on are kept. The same button,
+`f` or Escape bring the file browser back where you were. While full
+screen is up, ArrowLeft/ArrowRight do not switch to another file.
+
 ![Image preview](files/phone-image-viewer.jpg)
 ![STL 3D model viewer](files/phone-stl-viewer.jpg)
 
@@ -156,6 +170,10 @@ repo.
 - Long filenames truncate to one line with an ellipsis.
 - The 3D viewer blocks page scrolling while you rotate the model and
   shrinks to fit the viewport.
+- PDF full screen on an iPhone covers the whole page but the Safari
+  address bar stays visible: iPhone Safari only lets a video go truly full
+  screen. Installed as an app on the home screen, it looks like real full
+  screen. iPad and Android go truly full screen.
 - Code blocks, images, and markdown go edge-to-edge.
 - In a markdown document, tap an image or a diagram to open it full
   screen; swipe left or right to move between them, and close with the

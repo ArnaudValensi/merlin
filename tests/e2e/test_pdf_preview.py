@@ -44,9 +44,11 @@ def browser_context(server):
         browser.close()
 
 
-def _open_pdf(ctx, url, file_path, viewport=None):
+def _open_pdf(ctx, url, file_path, viewport=None, init_script=None):
     """Open a PDF with ?test=1 and wait until it mounts and a page renders."""
     page = ctx.new_page()
+    if init_script:
+        page.add_init_script(init_script)
     if viewport:
         page.set_viewport_size(viewport)
     page.goto(f"{url}/files{file_path}?test=1", wait_until="networkidle")
@@ -315,4 +317,273 @@ class TestPdfDispose:
             timeout=5000,
         )
         assert page.evaluate("() => window.__merlinPdfTest === null") is True
+        page.close()
+
+
+# ---------------------------------------------------------------------------
+# Full screen (native Fullscreen API and the pseudo fallback)
+# ---------------------------------------------------------------------------
+
+FS_BTN = ".pdf-zoom .pdf-fullscreen-btn"
+
+# Makes the browser look like iPhone Safari: no element full screen.
+NO_NATIVE_FULLSCREEN = """
+Object.defineProperty(Document.prototype, 'fullscreenEnabled', {get: () => false});
+Object.defineProperty(Document.prototype, 'webkitFullscreenEnabled', {get: () => false});
+"""
+
+FIRST_PAGE_WIDTH = (
+    "() => document.querySelector('.pdf-page').getBoundingClientRect().width"
+)
+
+
+def _fs_state(page):
+    return page.evaluate("""() => ({
+        mode: window.__merlinPdfTest && window.__merlinPdfTest.fullscreen,
+        native: document.fullscreenElement === document.querySelector('.pdf-preview'),
+        pseudo: !!document.querySelector('.is-pseudo-fullscreen'),
+        lock: document.documentElement.classList.contains('pseudo-fullscreen-lock'),
+        pressed: document.querySelector('.pdf-fullscreen-btn')?.getAttribute('aria-pressed'),
+        label: document.querySelector('.pdf-fullscreen-btn')?.getAttribute('aria-label'),
+        path: location.pathname,
+    })""")
+
+
+def _wait_mode(page, mode):
+    page.wait_for_function(
+        "(m) => window.__merlinPdfTest && window.__merlinPdfTest.fullscreen === m",
+        arg=mode,
+        timeout=5000,
+    )
+
+
+@pytest.fixture(scope="module")
+def pseudo_context(browser_context):
+    """A phone-sized context where element full screen is unavailable, in the
+    browser of browser_context (one sync Playwright per module)."""
+    base, url = browser_context
+    ctx = base.browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True
+    )
+    ctx.add_init_script(NO_NATIVE_FULLSCREEN)
+    yield ctx, url
+    ctx.close()
+
+
+class TestPdfFullscreenNative:
+    def _open(self, browser_context, test_files):
+        ctx, url = browser_context
+        return _open_pdf(
+            ctx,
+            url,
+            str(test_files / "sample_2page.pdf"),
+            viewport={"width": 1600, "height": 900},
+        )
+
+    def test_button_enters_and_exits(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        path = page.evaluate("() => location.pathname")
+        assert page.evaluate(FIRST_PAGE_WIDTH) <= 901
+        state = _fs_state(page)
+        assert state["mode"] is None
+        assert state["pressed"] == "false"
+        assert state["label"] == "Full screen"
+        zoom = page.evaluate("() => window.__merlinPdfTest.zoomFactor")
+
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        state = _fs_state(page)
+        assert state["native"] is True
+        assert state["pseudo"] is False
+        assert state["pressed"] == "true"
+        assert state["label"] == "Exit full screen"
+        # The 900 px cap is lifted: the page spans the screen.
+        assert page.evaluate(FIRST_PAGE_WIDTH) > 900
+        assert page.evaluate("() => window.__merlinPdfTest.zoomFactor") == zoom
+
+        page.click(FS_BTN)
+        _wait_mode(page, None)
+        state = _fs_state(page)
+        assert state["native"] is False
+        assert state["pressed"] == "false"
+        assert page.evaluate(FIRST_PAGE_WIDTH) <= 901
+        assert state["path"] == path
+        page.close()
+
+    def test_escape_exits_and_stays_on_the_pdf(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        path = page.evaluate("() => location.pathname")
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        page.keyboard.press("Escape")
+        _wait_mode(page, None)
+        # Give a stray Escape time to reach the Files handler and navigate.
+        page.wait_for_timeout(300)
+        state = _fs_state(page)
+        assert state["native"] is False
+        assert state["path"] == path
+        assert page.query_selector(".pdf-preview") is not None
+        assert page.evaluate(FIRST_PAGE_WIDTH) <= 901
+        page.close()
+
+    def test_f_key_toggles(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        page.keyboard.press("f")
+        _wait_mode(page, "native")
+        page.keyboard.press("f")
+        _wait_mode(page, None)
+        assert _fs_state(page)["native"] is False
+        page.close()
+
+    def test_zoom_kept_and_working_in_full_screen(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        page.click(".pdf-zoom button:last-child")
+        page.wait_for_function("() => window.__merlinPdfTest.zoomFactor > 1")
+        zoom = page.evaluate("() => window.__merlinPdfTest.zoomFactor")
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        assert page.evaluate("() => window.__merlinPdfTest.zoomFactor") == zoom
+        page.keyboard.press("-")
+        page.wait_for_function("(z) => window.__merlinPdfTest.zoomFactor < z", arg=zoom)
+        page.click(FS_BTN)
+        _wait_mode(page, None)
+        assert page.evaluate("() => window.__merlinPdfTest.zoomFactor") == 1
+        page.close()
+
+    def test_arrows_do_not_switch_file(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        path = page.evaluate("() => location.pathname")
+        page.wait_for_selector("#file-next-btn:not([disabled])", timeout=5000)
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(300)
+        assert page.evaluate("() => location.pathname") == path
+        assert _fs_state(page)["mode"] == "native"
+        page.close()
+
+    def test_reading_position_kept(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        page.eval_on_selector(
+            ".pdf-scroll",
+            "el => el.scrollTop = document.querySelector('.pdf-page[data-page=\"2\"]').offsetTop",
+        )
+        page.wait_for_function(
+            "() => document.querySelector('.pdf-counter').textContent.startsWith('2 ')"
+        )
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        page.wait_for_timeout(100)
+        assert page.text_content(".pdf-counter").startswith("2 ")
+        page.click(FS_BTN)
+        _wait_mode(page, None)
+        page.wait_for_timeout(100)
+        assert page.text_content(".pdf-counter").startswith("2 ")
+        page.close()
+
+    def test_leaving_the_document_leaves_full_screen(self, browser_context, test_files):
+        page = self._open(browser_context, test_files)
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        # Back to the listing: the header button is under the full screen
+        # element, so it is clicked from script.
+        page.evaluate("() => document.getElementById('file-back-btn').click()")
+        page.wait_for_function("() => !document.querySelector('.pdf-preview')")
+        page.wait_for_function("() => !document.fullscreenElement")
+        state = _fs_state(page)
+        assert state["lock"] is False
+        assert state["pseudo"] is False
+        page.close()
+
+
+class TestPdfFullscreenPseudo:
+    def _open(self, pseudo_context, test_files):
+        ctx, url = pseudo_context
+        return _open_pdf(ctx, url, str(test_files / "sample_2page.pdf"))
+
+    def test_covers_the_viewport_and_escape_exits(self, pseudo_context, test_files):
+        page = self._open(pseudo_context, test_files)
+        path = page.evaluate("() => location.pathname")
+        page.click(FS_BTN)
+        _wait_mode(page, "pseudo")
+        state = _fs_state(page)
+        assert state["native"] is False
+        assert state["pseudo"] is True
+        assert state["lock"] is True
+        assert state["pressed"] == "true"
+        rect = page.evaluate("""() => {
+            const r = document.querySelector('.pdf-preview').getBoundingClientRect();
+            return {x: r.x, y: r.y, w: r.width, h: r.height,
+                    iw: window.innerWidth, ih: window.innerHeight};
+        }""")
+        assert abs(rect["x"]) <= 1 and abs(rect["y"]) <= 1, rect
+        assert abs(rect["w"] - rect["iw"]) <= 1, rect
+        assert abs(rect["h"] - rect["ih"]) <= 1, rect
+        # Nothing of the dashboard sits on top of it.
+        on_top = page.evaluate("""() => {
+            const el = document.elementFromPoint(20, 20);
+            return !!(el && el.closest('.pdf-preview'));
+        }""")
+        assert on_top is True
+
+        page.keyboard.press("Escape")
+        _wait_mode(page, None)
+        page.wait_for_timeout(300)
+        state = _fs_state(page)
+        assert state["pseudo"] is False
+        assert state["lock"] is False
+        assert state["path"] == path
+        assert page.query_selector(".pdf-preview") is not None
+        page.close()
+
+    def test_rejected_native_request_falls_back(self, browser_context, test_files):
+        """A browser that claims support but refuses the request (permissions
+        policy, no user activation) still gets the pseudo full screen."""
+        ctx, url = browser_context
+        page = _open_pdf(
+            ctx,
+            url,
+            str(test_files / "sample_2page.pdf"),
+            init_script=(
+                "Element.prototype.requestFullscreen = function () {"
+                " return Promise.reject(new TypeError('denied')); };"
+            ),
+        )
+        page.click(FS_BTN)
+        _wait_mode(page, "pseudo")
+        assert _fs_state(page)["lock"] is True
+        page.click(FS_BTN)
+        _wait_mode(page, None)
+        assert _fs_state(page)["lock"] is False
+        page.close()
+
+    def test_arrows_do_not_switch_file(self, pseudo_context, test_files):
+        page = self._open(pseudo_context, test_files)
+        path = page.evaluate("() => location.pathname")
+        page.click(FS_BTN)
+        _wait_mode(page, "pseudo")
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(300)
+        assert page.evaluate("() => location.pathname") == path
+        page.close()
+
+    def test_page_is_full_width_without_cap(self, pseudo_context, test_files):
+        page = self._open(pseudo_context, test_files)
+        page.click(FS_BTN)
+        _wait_mode(page, "pseudo")
+        width = page.evaluate(FIRST_PAGE_WIDTH)
+        inner = page.evaluate("() => window.innerWidth")
+        assert width >= inner - 24 - 2
+        page.close()
+
+    def test_leaving_the_document_leaves_full_screen(self, pseudo_context, test_files):
+        page = self._open(pseudo_context, test_files)
+        page.click(FS_BTN)
+        _wait_mode(page, "pseudo")
+        page.evaluate("() => document.getElementById('file-back-btn').click()")
+        page.wait_for_function("() => !document.querySelector('.pdf-preview')")
+        state = _fs_state(page)
+        assert state["lock"] is False
+        assert state["pseudo"] is False
         page.close()

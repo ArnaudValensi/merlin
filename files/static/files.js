@@ -258,6 +258,10 @@
             // Ignore keys when typing in an input
             const tag = (e.target && e.target.tagName) || '';
             if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
+            // A PDF read full screen owns Escape (it exits full screen) and the
+            // arrows: switching file would dispose it from under the reader.
+            if (window.merlinPdf && typeof window.merlinPdf.isFullscreen === 'function'
+                && window.merlinPdf.isFullscreen()) return;
 
             if (e.key === 'Escape') {
                 if (selectionMode) { exitSelectionMode(); return; }
