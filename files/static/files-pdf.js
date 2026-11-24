@@ -689,27 +689,29 @@ function renderFullscreenButton(state) {
     btn.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
 }
 
-// The reading position, independent of the scale: the page at the top of the
-// viewport (the one the counter shows) and how far into it the top edge is.
-// Restoring it after a relayout keeps that page under the reader even though
-// the page sizes and the viewport height both change.
+// The reading position, independent of the scale: the point at the vertical
+// center of the viewport (where the reader reads, as setZoom anchors it),
+// held as the page under it and how far into that page it is. Unlike a
+// fraction of scrollHeight, this stays exact when the page sizes change but
+// the gaps between pages do not, and the viewport height changes too.
 function captureAnchor(state) {
     const el = state.scrollEl;
-    const top = el.scrollTop;
-    // Same rule as updateCounter, so the counter reads the same page after.
+    const center = el.scrollTop + el.clientHeight / 2;
     let page = state.pages[0];
     for (const p of state.pages) {
-        if (p.el.offsetTop - 16 <= top) page = p;
+        if (p.el.offsetTop <= center) page = p;
         else break;
     }
     if (!page) return null;
-    const offset = top - page.el.offsetTop;
+    const height = page.el.offsetHeight || 1;
+    const offset = center - page.el.offsetTop;
     return {
         page,
-        // A few pixels above the page's top (the counter's 16 px slack) stay
-        // pixels; inside the page, a fraction of its height.
+        // Inside the page: a fraction of its height. In the gap below it (or
+        // above the first page): pixels, since gaps do not scale.
+        within: offset >= 0 && offset <= height ? offset / height : null,
+        below: offset - height,
         offset,
-        within: offset / (page.el.offsetHeight || 1),
         // Horizontal center as a fraction, for a page zoomed wider than the
         // viewport.
         x: (el.scrollLeft + el.clientWidth / 2) / (el.scrollWidth || 1),
@@ -719,9 +721,13 @@ function captureAnchor(state) {
 function restoreAnchor(state, anchor) {
     if (!anchor) return;
     const el = state.scrollEl;
-    const pageTop = anchor.page.el.offsetTop;
-    const delta = anchor.offset < 0 ? anchor.offset : anchor.within * anchor.page.el.offsetHeight;
-    el.scrollTop = Math.max(0, pageTop + delta);
+    const top = anchor.page.el.offsetTop;
+    const height = anchor.page.el.offsetHeight;
+    let center;
+    if (anchor.within !== null) center = top + anchor.within * height;
+    else if (anchor.offset < 0) center = top + anchor.offset;
+    else center = top + height + anchor.below;
+    el.scrollTop = Math.max(0, center - el.clientHeight / 2);
     el.scrollLeft = Math.max(0, anchor.x * el.scrollWidth - el.clientWidth / 2);
 }
 

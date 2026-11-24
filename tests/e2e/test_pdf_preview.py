@@ -337,6 +337,21 @@ FIRST_PAGE_WIDTH = (
 )
 
 
+CENTER_IN_PAGE = """() => {
+    // Which page sits under the viewport center, and how far into it.
+    const el = document.querySelector('.pdf-scroll');
+    const center = el.scrollTop + el.clientHeight / 2;
+    let hit = null;
+    for (const p of document.querySelectorAll('.pdf-page')) {
+        if (p.offsetTop <= center) hit = p;
+    }
+    return {
+        page: hit.dataset.page,
+        within: (center - hit.offsetTop) / hit.offsetHeight,
+    };
+}"""
+
+
 def _fs_state(page):
     return page.evaluate("""() => ({
         mode: window.__merlinPdfTest && window.__merlinPdfTest.fullscreen,
@@ -482,6 +497,33 @@ class TestPdfFullscreenNative:
         assert page.text_content(".pdf-counter").startswith("2 ")
         page.close()
 
+    @pytest.mark.parametrize("width", [1600, 2560])
+    def test_viewport_center_kept(self, browser_context, test_files, width):
+        """The text at the center of the viewport (where the reader reads)
+        stays there across the toggle, even when the page grows a lot."""
+        ctx, url = browser_context
+        page = _open_pdf(
+            ctx,
+            url,
+            str(test_files / "sample_2page.pdf"),
+            viewport={"width": width, "height": 900},
+        )
+        page.eval_on_selector(".pdf-scroll", "el => el.scrollTop = 600")
+        before = page.evaluate(CENTER_IN_PAGE)
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        page.wait_for_timeout(100)
+        during = page.evaluate(CENTER_IN_PAGE)
+        assert during["page"] == before["page"]
+        assert abs(during["within"] - before["within"]) < 0.02, (before, during)
+        page.click(FS_BTN)
+        _wait_mode(page, None)
+        page.wait_for_timeout(100)
+        after = page.evaluate(CENTER_IN_PAGE)
+        assert after["page"] == before["page"]
+        assert abs(after["within"] - before["within"]) < 0.02, (before, after)
+        page.close()
+
     def test_leaving_the_document_leaves_full_screen(self, browser_context, test_files):
         page = self._open(browser_context, test_files)
         page.click(FS_BTN)
@@ -556,6 +598,30 @@ class TestPdfFullscreenPseudo:
         page.click(FS_BTN)
         _wait_mode(page, None)
         assert _fs_state(page)["lock"] is False
+        page.close()
+
+    def test_viewport_center_kept(self, pseudo_context, test_files):
+        # Wide, so the page grows a lot and the short fixture has room to
+        # scroll (at phone width the taller viewport clamps at the bottom).
+        ctx, url = pseudo_context
+        page = _open_pdf(
+            ctx,
+            url,
+            str(test_files / "sample_2page.pdf"),
+            viewport={"width": 2560, "height": 900},
+        )
+        page.eval_on_selector(".pdf-scroll", "el => el.scrollTop = 600")
+        before = page.evaluate(CENTER_IN_PAGE)
+        page.click(FS_BTN)
+        _wait_mode(page, "pseudo")
+        during = page.evaluate(CENTER_IN_PAGE)
+        assert during["page"] == before["page"]
+        assert abs(during["within"] - before["within"]) < 0.02, (before, during)
+        page.click(FS_BTN)
+        _wait_mode(page, None)
+        after = page.evaluate(CENTER_IN_PAGE)
+        assert after["page"] == before["page"]
+        assert abs(after["within"] - before["within"]) < 0.02, (before, after)
         page.close()
 
     def test_arrows_do_not_switch_file(self, pseudo_context, test_files):
