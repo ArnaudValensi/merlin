@@ -538,6 +538,31 @@ class TestPdfFullscreenNative:
         assert abs(after["within"] - before["within"]) < 0.02, (before, after)
         page.close()
 
+    @pytest.mark.parametrize("exit_by", ["button", "browser"])
+    def test_horizontal_center_kept_when_zoomed(
+        self, browser_context, test_files, exit_by
+    ):
+        """A page zoomed wider than the viewport and panned sideways comes
+        back to the same column, even when the browser ends full screen."""
+        page = self._open(browser_context, test_files)
+        for _ in range(6):
+            page.click(".pdf-zoom button:last-child")
+        page.wait_for_function("() => window.__merlinPdfTest.zoomFactor >= 2.5")
+        page.eval_on_selector(".pdf-scroll", "el => el.scrollLeft = 300")
+        x_center = """() => {
+            const el = document.querySelector('.pdf-scroll');
+            return (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth;
+        }"""
+        before = page.evaluate(x_center)
+        page.click(FS_BTN)
+        _wait_mode(page, "native")
+        page.wait_for_timeout(100)
+        _exit_fullscreen(page, exit_by)
+        page.wait_for_timeout(100)
+        after = page.evaluate(x_center)
+        assert abs(after - before) < 0.01, (before, after)
+        page.close()
+
     def test_leaving_the_document_leaves_full_screen(self, browser_context, test_files):
         page = self._open(browser_context, test_files)
         page.click(FS_BTN)

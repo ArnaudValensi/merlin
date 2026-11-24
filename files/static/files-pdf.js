@@ -160,10 +160,10 @@ async function mountDocument(
         fullscreen: null,
         fullscreenCtl: null,
         pendingAnchor: null, // reading position captured before a toggle
-        // The viewport height of the last settled layout. A full screen
-        // ended by the browser is only seen once the viewport has already
+        // The viewport size of the last settled layout. A full screen ended
+        // by the browser is only seen once the viewport has already
         // changed; the reading position is measured with this one instead.
-        settledHeight: 0,
+        settled: null, // {width, height}
         onFullscreenKey: null, // capture-phase Escape while full screen is up
         // pinch state
         pinchStartDist: 0,
@@ -233,11 +233,11 @@ async function mountDocument(
         if (state.fullscreenCtl.sync()) return;
         computeFitScale(state);
         relayout(state);
-        state.settledHeight = scrollEl.clientHeight;
+        settleViewport(state);
     });
     state.resizeObserver.observe(wrapper);
 
-    state.settledHeight = scrollEl.clientHeight;
+    settleViewport(state);
 
     // Page counter follows scroll.
     scrollEl.addEventListener('scroll', () => onScroll(state), { passive: true });
@@ -656,7 +656,7 @@ function onFullscreenChange(state, mode) {
     if (state.destroyed) return;
     // An exit we did not start (the browser's Escape, a system gesture) has
     // no pending anchor: measure it against the viewport as it was.
-    const anchor = state.pendingAnchor || captureAnchor(state, state.settledHeight);
+    const anchor = state.pendingAnchor || captureAnchor(state, state.settled);
     state.pendingAnchor = null;
     state.fullscreen = mode;
 
@@ -685,7 +685,7 @@ function onFullscreenChange(state, mode) {
     computeFitScale(state);
     relayout(state);
     restoreAnchor(state, anchor);
-    state.settledHeight = state.scrollEl.clientHeight;
+    settleViewport(state);
     renderFullscreenButton(state);
     updateCounter(state);
     updateTestHandle(state);
@@ -705,9 +705,16 @@ function renderFullscreenButton(state) {
 // held as the page under it and how far into that page it is. Unlike a
 // fraction of scrollHeight, this stays exact when the page sizes change but
 // the gaps between pages do not, and the viewport height changes too.
-function captureAnchor(state, viewportHeight) {
+function settleViewport(state) {
+    state.settled = { width: state.scrollEl.clientWidth, height: state.scrollEl.clientHeight };
+}
+
+// viewport: the size to measure the center with, the live one by default.
+function captureAnchor(state, viewport) {
     const el = state.scrollEl;
-    const center = el.scrollTop + (viewportHeight || el.clientHeight) / 2;
+    const viewWidth = (viewport && viewport.width) || el.clientWidth;
+    const viewHeight = (viewport && viewport.height) || el.clientHeight;
+    const center = el.scrollTop + viewHeight / 2;
     let page = state.pages[0];
     for (const p of state.pages) {
         if (p.el.offsetTop <= center) page = p;
@@ -725,7 +732,7 @@ function captureAnchor(state, viewportHeight) {
         offset,
         // Horizontal center as a fraction, for a page zoomed wider than the
         // viewport.
-        x: (el.scrollLeft + el.clientWidth / 2) / (el.scrollWidth || 1),
+        x: (el.scrollLeft + viewWidth / 2) / (el.scrollWidth || 1),
     };
 }
 
