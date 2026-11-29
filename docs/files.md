@@ -42,7 +42,10 @@ default: GFM, embedded Mermaid code blocks drawn as diagrams, relative
 images shown inline, relative links navigating within the browser,
 external links opening in a new tab, and clickable heading anchors. A
 **Raw** toggle switches to plain text. `.mmd` files render as a Mermaid
-diagram with the same toggle.
+diagram with the same toggle. To share a document with this exact
+rendering outside Merlin, `merlin export md` writes it as a static site
+with its images and, if you want, the documents it links: see
+[Export](export.md).
 
 ## Preview media and 3D models
 

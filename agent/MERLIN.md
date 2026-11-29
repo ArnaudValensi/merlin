@@ -19,6 +19,10 @@ Every capability is a `merlin` subcommand that works from any directory.
   config` lists every resolved value (`merlin config home`, `merlin config
   app-dir`, ...).
 - `merlin dashboard-url` prints the dashboard address.
+- `merlin export md DOC.md [--follow] --out DIR` writes markdown documents
+  as a static site rendered like the Files page (`--plan` previews what
+  goes and what is cut, `--json` for scripts); it never leaves the
+  document's git repository.
 
 ## Windows and sessions
 

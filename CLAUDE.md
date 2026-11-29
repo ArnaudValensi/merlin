@@ -33,7 +33,8 @@ merlin/
 │   ├── webhook.py             # Webhook trigger (single-flight launch, secret lifecycle)
 │   └── templates/jobs.html    # Dashboard page template
 ├── webhooks/                  # Public webhook front desk (secret check, dispatch)
-├── files/                     # File browser module
+├── files/                     # File browser module (markdown-render.js: the shared markdown renderer)
+├── export/                    # merlin export md: markdown documents as a static site (walk, writer, export host)
 ├── terminal/                  # Web terminal module (native: control mode + DOM text; classic, deprecated: xterm.js + tmux)
 ├── commits/                   # Git commit browser module
 ├── board/                     # Sessions board — /api/board + assets for the terminal's Sessions drawer
@@ -71,6 +72,7 @@ New to the codebase? Read `architecture.md` first, then `extension-system.md` an
 | [`docs/dev/app-streaming.md`](docs/dev/app-streaming.md) | Flagged Apps built-in: Xvfb sessions, `merlin app` CLI, WebRTC streamer, terminal panel, player, Apps page |
 | [`docs/dev/skill-system.md`](docs/dev/skill-system.md) | Skill registry: sources, precedence (core > extension > user), canonical aggregation, agent adapters, shims, `merlin skills` |
 | [`docs/dev/dashboard-architecture.md`](docs/dev/dashboard-architecture.md) | Dashboard theme, CSS variables, JS patterns, API endpoints |
+| [`docs/dev/markdown-export.md`](docs/dev/markdown-export.md) | `merlin export md`: the walk and its boundary, the site writer, the manifest guard and why it exists, the shared markdown renderer and its host seam, `theme.css`, where a Files "Export" button plugs in |
 | [`docs/dev/commit-review.md`](docs/dev/commit-review.md) | Commits page comparisons (`base..head`, ref safety, routes, the sticky header), saved reviews, comments, `merlin review` |
 | [`docs/dev/notifications.md`](docs/dev/notifications.md) | Attention watcher, event cursor, poll transport, in-tab rule, manifest and worker, Web Push, suppression, the seams kept for the hub |
 | [`docs/dev/voice-mode.md`](docs/dev/voice-mode.md) | Voice mode: the TTS providers (OpenAI-compatible, ElevenLabs, Merlin Cloud) and their selection, config keys, the warm-up, the voice context hook and tmux options, the transcript reader (Codex seam), sessions, control frames, the console, the reference Kokoro server |
@@ -145,6 +147,7 @@ When creating new scripts:
 | `lib/skills.py` | Skill registry, canonical aggregation, shims, the agent-state hook reconcilers | [`skill-system`](docs/dev/skill-system.md) |
 | `job/` | Job core module — scheduler, runner, runs in tmux windows, supervisor, retention, REST API, logs | [`job-system`](docs/dev/job-system.md) |
 | `files/` | File browser module | [`dashboard-architecture`](docs/dev/dashboard-architecture.md) |
+| `export/` | `merlin export md`: markdown documents as a static site rendered like the Files page | [`markdown-export`](docs/dev/markdown-export.md), user guide [`export`](docs/export.md) |
 | `terminal/` | Web terminal module | [`web-terminal`](docs/dev/web-terminal.md) |
 | `commits/` | Commit browser module | [`dashboard-architecture`](docs/dev/dashboard-architecture.md) |
 | `notes/` | Notes editor module | [`notes-editor`](docs/dev/notes-editor.md) |

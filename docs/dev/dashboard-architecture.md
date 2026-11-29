@@ -438,7 +438,7 @@ files/
     └── markdown-render.css # .markdown-body and mermaid rules, mobile included
 ```
 
-**Markdown:** one renderer for the Files page and the pages `merlin export md` writes. `MerlinMarkdown.render(markdown, host)` holds the marked configuration (GFM, heading ids), parses in an inert document, resolves every image and link through the host, renders mermaid fences and `.mmd` images (mermaid lazy-loaded, dark theme), highlights code with hljs, wires in-page anchors, and returns the `.markdown-body` element. The Files host (`filesMarkdownHost` in `files.js`) points images at `/api/files/raw`, links at the file browser with `data-internal` and SPA navigation, and reads `.mmd` images through `/api/files/content`. `files.css` holds no `.markdown-body` rule: they all live in `markdown-render.css`.
+**Markdown:** one renderer for the Files page and the pages `merlin export md` writes. `MerlinMarkdown.render(markdown, host)` holds the marked configuration (GFM, heading ids), parses in an inert document, resolves every image and link through the host, renders mermaid fences and `.mmd` images (mermaid lazy-loaded, dark theme), highlights code with hljs, wires in-page anchors, and returns the `.markdown-body` element. The Files host (`filesMarkdownHost` in `files.js`) points images at `/api/files/raw`, links at the file browser with `data-internal` and SPA navigation, and reads `.mmd` images through `/api/files/content`. `files.css` holds no `.markdown-body` rule: they all live in `markdown-render.css`. The export host, its manifest guard and the exported pages: [`markdown-export.md`](markdown-export.md).
 
 **Pages:** `/files` (root `/`), `/files/{path}` (deep link to any filesystem path)
 
