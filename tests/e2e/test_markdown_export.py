@@ -125,8 +125,28 @@ TAMPERED = textwrap.dedent("""\
     <base href="http://evil.example/">
     <meta http-equiv="refresh" content="0; url=secret.md">
     <style>body { background: url(secret.png); }</style>
-    <a href="secret.md" ping="secret.md">pinged</a>
+    <a href="secret.md" ping="secret.md">pinged</a> <a href="other.md" ping="https://e.example/p secret.md">ping list</a>
+
+    <svg width="20" height="20"><a><set attributeName="href" to="secret.md"/><text y="10">smil link</text></a><image width="9" height="9"><set attributeName="href" to="secret.png"/></image><rect mask="image-set(&quot;secret.png&quot; 1x)" width="2" height="2"/></svg>
+
+    <a href="&nbsp;#x">nbsp anchor</a> <img src="&#xFEFF;https://evil.example/x.png" alt="bom img">
+
+    ```mermaid
+    flowchart LR
+        A[Start] --> B[Spec]
+        B --> C["<img src='secret.png' width='10'> label img"]
+        D@{ img: "secret.png", label: "image node", pos: "t", w: 30, h: 30, constraint: "off" }
+        E@{ img: "img/flow.svg", label: "kept node", pos: "t", w: 30, h: 30, constraint: "off" }
+        click B "secret.md"
+        click A "other.md"
+    ```
+
+    ![clicked](diagram.mmd)
     """)
+
+# The .mmd image of the tampered page, with a click to a file not exported.
+TAMPERED_MMD = 'graph TD\n    X[Start] --> Y[End]\n    click Y "secret.md"\n'
+
 
 # The attributes that can load or link, read back after the render.
 URL_ATTRS = (
@@ -185,6 +205,7 @@ def site(repo, tmp_path_factory):
     )
     data = json.loads(block.search(html).group(2))
     data["markdown"] = TAMPERED
+    data["mmd"] = {"diagram.mmd": TAMPERED_MMD}
     tampered = block.sub(
         lambda m: m.group(1) + inline_json(data) + m.group(3), html, count=1
     )
@@ -224,6 +245,15 @@ def open_page(browser, url: str, requests: list[str] | None = None, **ctx):
     page.goto(url)
     page.wait_for_selector("html[data-rendered]", state="attached", timeout=20000)
     return page
+
+
+def settle(page) -> None:
+    """Every request the page makes is out: the fonts loaded and every image
+    of the document complete (a condition, not a network-idle guess)."""
+    page.wait_for_function(
+        "document.fonts.status === 'loaded'"
+        " && Array.from(document.images).every(i => i.complete)"
+    )
 
 
 # A .markdown-body with the URL attributes removed, mermaid ids numbered
@@ -273,7 +303,7 @@ def test_parity_with_the_files_page(browser, server, repo, static_url):
 def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url, site):
     requests: list[str] = []
     page = open_page(browser, f"{static_url}/tampered.html", requests)
-    page.wait_for_load_state("networkidle")
+    settle(page)
     manifest_outputs = set(
         json.loads(
             (site / "merlin-assets/manifest.js")
@@ -298,7 +328,11 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
         return {
             refs: out,
             removed: body.querySelectorAll('base, link, meta, script').length,
-            styles: body.querySelectorAll('style').length,
+            styles: Array.from(body.querySelectorAll('style'))
+                .filter(s => !s.closest('.mermaid-diagram')).length,
+            diagramCss: Array.from(body.querySelectorAll('.mermaid-diagram style'))
+                .map(s => s.textContent).join('\\n'),
+            diagrams: body.querySelectorAll('.mermaid-diagram svg').length,
             text: body.textContent,
             cut: Array.from(body.querySelectorAll('span.export-cut')).map(s => s.textContent),
         };
@@ -322,7 +356,14 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
     assert ("a", "href", "other.html") in kept
     assert ("img", "src", "img/flow.svg") in kept
     assert ("source", "srcset", "img/flow.svg 2x") in kept
+    # Mermaid's output went through the guard: a click to an exported page is
+    # rewritten, the image node of an exported image kept.
+    assert any(v == "other.html" for t, n, v in kept if t == "a" and "href" in n)
+    assert any(v == "img/flow.svg" for t, n, v in kept if t == "image")
     assert found["removed"] == 0 and found["styles"] == 0
+    # Mermaid's own styles stay, pointing only into the page.
+    assert found["diagrams"] == 2
+    assert re.findall(r"url\(\s*['\"]?\s*([^#'\")\s])", found["diagramCss"]) == []
     for text in (
         "ref link",
         "inline",
@@ -334,9 +375,16 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
         "pinged",
         "styled",
         "escaped",
+        "smil link",
+        "ping list",
+        "nbsp anchor",
+        "label img",
+        "image node",
+        "kept node",
     ):
         assert text in found["text"], text
-    assert "alt img" in found["cut"] and "raw img" in found["cut"]
+    for alt in ("alt img", "raw img", "bom img"):
+        assert alt in found["cut"], alt
     leaked = [r for r in requests if "secret" in r or "outside" in r or "evil" in r]
     assert leaked == []
 
@@ -347,7 +395,7 @@ def test_no_request_leaves_the_site(browser, static_url):
     page.wait_for_function(
         "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
     )
-    page.wait_for_load_state("networkidle")
+    settle(page)
     assert requests
     outside = [r for r in requests if not r.startswith(static_url + "/")]
     assert outside == []

@@ -148,3 +148,38 @@ test('the host maps images, .mmd images and links through the guard', async () =
     assert.equal(await host.mermaidSource({ mmd: 'other.mmd' }), null);
     assert.equal(await host.mermaidSource({ mmd: '__proto__' }), null);
 });
+
+test('a reference is read as a URL parser reads it, not as String.trim()', () => {
+    // C0 controls and spaces at the ends, tabs and newlines anywhere: stripped.
+    assert.equal(url(' #x'), 'PASS');
+    assert.equal(url('\t https://e.example/x\n', 'load'), 'PASS');
+    assert.equal(url(' b.md '), 'b.html');
+    assert.equal(url('b\n.md'), 'b.html');
+    // U+00A0 and U+FEFF are not stripped by a browser: read as a relative
+    // path that is in no manifest, so cut.
+    assert.equal(url(' #x'), null);
+    assert.equal(url('﻿https://e.example/x', 'load'), null);
+    assert.equal(url(' '), null);
+    assert.equal(X.urlStrip('\u0000 a\tb \u001f'), 'ab');
+});
+
+test('the presentation attribute check is the CSS one, url(#id) allowed', () => {
+    assert.ok(X.attrLoadsUrl('image-set("secret.png" 1x)'));
+    assert.ok(X.attrLoadsUrl('image("secret.png")'));
+    assert.ok(X.attrLoadsUrl('cross-fade(url(a.png), url(b.png))'));
+    assert.ok(!X.attrLoadsUrl('url(#marker) none'));
+    assert.ok(!X.cssCanLoad('.edge { marker-end: url(#arrowhead); stroke: #333 }'));
+    assert.ok(X.cssCanLoad('.edge { marker-end: url(#a); background: url(x.png) }'));
+});
+
+test('an SVG animation of a URL attribute is recognised', () => {
+    const el = (localName, attributeName) => ({
+        localName,
+        getAttribute: (n) => (n === 'attributeName' ? attributeName : null),
+    });
+    assert.ok(X.animatesUrl(el('set', 'href')));
+    assert.ok(X.animatesUrl(el('animate', ' xlink:HREF ')));
+    assert.ok(X.animatesUrl(el('animateMotion', 'src')));
+    assert.ok(!X.animatesUrl(el('animate', 'opacity')));
+    assert.ok(!X.animatesUrl(el('a', 'href')));
+});

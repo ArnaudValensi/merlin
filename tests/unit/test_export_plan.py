@@ -86,6 +86,28 @@ class TestDefaultWalk:
         assert plan.boundary_kind == "git"
         assert plan.boundary_root == str(repo.resolve())
 
+    def test_a_target_cut_twice_in_a_document_is_listed_once_per_document(self, repo):
+        write(
+            repo,
+            {
+                "a.md": "[b](b.md) [c](c.py) [again](./b.md#x) [gone](no.md)\n\n"
+                "[b again](b.md) ![gone](no.md) [d](d.md)\n",
+                "d.md": "[b](b.md) [b](b.md)\n",
+                "b.md": "b",
+                "c.py": "c",
+            },
+        )
+        plan = plan_of(repo, "a.md", "d.md")
+        # The first written form stays; the other document keeps its own entry.
+        assert cuts_of(plan) == [
+            ("b.md", "a.md", "not_followed"),
+            ("c.py", "a.md", "not_markdown"),
+            ("no.md", "a.md", "missing"),
+            ("b.md", "d.md", "not_followed"),
+        ]
+        assert plan.to_json()["totals"]["cut"] == 3
+        assert plan.to_text().count("cut: not followed") == 2
+
     def test_a_document_given_twice_counts_once(self, repo):
         write(repo, {"a.md": "x", "b.md": "y"})
         plan = plan_of(repo, "a.md", "b.md", "./a.md", str(repo / "b.md"))
@@ -518,8 +540,15 @@ class TestBoundary:
         assert [f.path for f in plan.files] == ["a.md", "y.png"]
 
     def test_a_symlink_leaving_the_repository_is_outside(self, repo, tmp_path):
-        write(tmp_path, {"elsewhere/secret.md": "s", "elsewhere/s.png": b"s"})
-        write(repo, {"a.md": "[l](link.md) ![i](img.png) [d](dir/secret.md)\n"})
+        write(
+            tmp_path,
+            {
+                "elsewhere/secret.md": "s",
+                "elsewhere/other.md": "o",
+                "elsewhere/s.png": b"s",
+            },
+        )
+        write(repo, {"a.md": "[l](link.md) ![i](img.png) [d](dir/other.md)\n"})
         (repo / "link.md").symlink_to(tmp_path / "elsewhere/secret.md")
         (repo / "img.png").symlink_to(tmp_path / "elsewhere/s.png")
         (repo / "dir").symlink_to(tmp_path / "elsewhere")

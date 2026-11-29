@@ -547,6 +547,16 @@ class _Walk:
             if cut.resolved not in self.embedded:
                 self.cuts.append((key, cut))
         self.cuts.sort(key=lambda item: item[0])
+        # A target cut twice in one document is listed once, where it is first
+        # written (decision 21: once per document).
+        seen: set[tuple[str, str]] = set()
+        unique = []
+        for key, cut in self.cuts:
+            ident = (cut.from_, cut.resolved or cut.target)
+            if ident not in seen:
+                seen.add(ident)
+                unique.append((key, cut))
+        self.cuts = unique
 
         files = list(self.embedded.values())
         site_root = _site_root(files)

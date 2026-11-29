@@ -94,13 +94,21 @@ const MerlinExport = (() => {
 
     const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
+    // What a URL parser strips before reading a reference: C0 controls and
+    // spaces at both ends, tabs and newlines anywhere. Nothing more (not
+    // U+00A0 or U+FEFF, which String.trim() would strip), so the guard reads a
+    // reference exactly as the browser will.
+    function urlStrip(ref) {
+        return String(ref).replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+    }
+
     // Resolve one reference of a page.
     //   kind: 'link' (href...) or 'load' (src, poster, data...)
     //   ctx:  {files: manifest files, aliases, sitePath, output}
     // Returns {pass: true} (left as written), {url, sitePath} (linked to an
     // exported file), or null (cut).
     function resolveRef(ref, kind, ctx) {
-        const raw = String(ref).trim();
+        const raw = urlStrip(ref);
         if (!raw) return { pass: true };
         if (raw.startsWith('#')) return { pass: true };
         if (/^https?:\/\//i.test(raw)) return { pass: true };
@@ -136,23 +144,32 @@ const MerlinExport = (() => {
         return kept.length ? kept.join(', ') : null;
     }
 
-    // CSS that can load something: url(), image-set(), image(), src(),
-    // cross-fade(), element(), @import, or an escape that could spell one.
+    // CSS that can load something: a url() to anything but the page itself
+    // (`url(#id)` is how SVG points to its own markers and gradients),
+    // image-set(), image(), src(), cross-fade(), element(), @import, or a
+    // backslash (a CSS escape can spell any of them).
     function cssCanLoad(text) {
-        return /url\s*\(|image-set\s*\(|image\s*\(|src\s*\(|cross-fade\s*\(|element\s*\(|@import|\\/i.test(text);
-    }
-
-    // An SVG presentation attribute (`fill`, `filter`, `mask`...) is read as
-    // CSS: a url() in it is allowed only to the page itself (`url(#id)`, how
-    // SVG points to its own markers and gradients), and a CSS escape could
-    // spell url, so a backslash before a parenthesis counts too.
-    function attrLoadsUrl(value) {
+        if (/image-set\s*\(|image\s*\(|src\s*\(|cross-fade\s*\(|element\s*\(|@import|\\/i.test(text)) return true;
         const re = /url\s*\(\s*['"]?\s*([^'")\s]*)/gi;
         let m;
-        while ((m = re.exec(value)) !== null) {
+        while ((m = re.exec(text)) !== null) {
             if (!m[1].startsWith('#')) return true;
         }
-        return /\\[^(]*\(/.test(value);
+        return false;
+    }
+
+    // An SVG presentation attribute (`fill`, `mask`, `cursor`...) is read as
+    // CSS: the same test.
+    function attrLoadsUrl(value) {
+        return cssCanLoad(value);
+    }
+
+    // An SVG animation that sets a URL attribute (`<set attributeName="href"
+    // to="x">`) would point its parent anywhere: removed whole.
+    function animatesUrl(el) {
+        if (!/^(set|animate|animatemotion|animatetransform|animatecolor)$/i.test(el.localName)) return false;
+        const name = (el.getAttribute('attributeName') || '').trim().toLowerCase().replace(/^xlink:/, '');
+        return name === 'href' || name === 'src';
     }
 
     // Attributes that are plain text, never read as a URL or as CSS.
@@ -164,23 +181,31 @@ const MerlinExport = (() => {
     // The DOM guard
     // ---------------------------------------------------------------------------
 
-    const LINK_ATTRS = new Set(['href', 'action', 'formaction', 'ping']);
+    const LINK_ATTRS = new Set(['href', 'action', 'formaction']);
+    // Removed whatever they hold: `srcdoc` is a document of its own, `ping`
+    // a list of URLs the browser calls on a click.
+    const REMOVED_ATTRS = new Set(['srcdoc', 'ping']);
     const LOAD_ATTRS = new Set([
         'src', 'poster', 'data', 'background', 'lowsrc', 'dynsrc', 'codebase', 'archive', 'manifest', 'icon',
     ]);
     const REMOVED_ELEMENTS = 'base, link, meta, script';
 
-    // Guard every element of the parsed markdown before the renderer resolves
-    // it. The renderer then hands every `img[src]` and `a[href]` to the host
-    // (resolveImage, resolveLink), so those two are left to it: the same
-    // selectors, run on the same tree right after this.
-    function guardTree(root, ctx) {
+    // Guard every element of a tree. On the parsed markdown (prepare), the
+    // renderer then hands every `img[src]` and `a[href]` to the host
+    // (resolveImage, resolveLink), so with `leaveToRenderer` those two are
+    // left to it: the same selectors, run on the same tree right after this.
+    // On what mermaid produced (finalize), every attribute is guarded.
+    function guardTree(root, ctx, leaveToRenderer) {
         root.querySelectorAll(REMOVED_ELEMENTS).forEach((el) => el.remove());
         root.querySelectorAll('style').forEach((el) => {
             if (cssCanLoad(el.textContent)) el.remove();
         });
         root.querySelectorAll('*').forEach((el) => {
-            const handledByRenderer = (el.matches('img[src]') && 'src') || (el.matches('a[href]') && 'href') || null;
+            if (animatesUrl(el)) { el.remove(); return; }
+            let handledByRenderer = null;
+            if (leaveToRenderer) {
+                handledByRenderer = (el.matches('img[src]') && 'src') || (el.matches('a[href]') && 'href') || null;
+            }
             for (const attr of Array.from(el.attributes)) {
                 const name = attr.localName.toLowerCase();
                 if (attr.namespaceURI === null && name === handledByRenderer) continue;
@@ -191,7 +216,7 @@ const MerlinExport = (() => {
 
     function guardAttribute(el, attr, name, ctx) {
         const value = attr.value;
-        if (name === 'srcdoc') { el.removeAttributeNode(attr); return; }
+        if (REMOVED_ATTRS.has(name)) { el.removeAttributeNode(attr); return; }
         if (name === 'style') {
             if (cssCanLoad(value)) el.removeAttributeNode(attr);
             return;
@@ -220,7 +245,12 @@ const MerlinExport = (() => {
         const mmd = page.mmd || {};
         return {
             mermaidUrl: assetsUrl(page.output) + 'mermaid.min.js',
-            prepare(root) { guardTree(root, ctx); },
+            prepare(root) { guardTree(root, ctx, true); },
+            // Mermaid's markup carries the author's URLs (a `click` link, an
+            // image node, an <img> in a label): guarded before the adoption.
+            finalize(root) {
+                root.querySelectorAll('.mermaid-diagram').forEach((diagram) => guardTree(diagram, ctx, false));
+            },
             resolveImage(src) {
                 const resolved = resolveRef(src, 'load', ctx);
                 if (!resolved) return null;
@@ -244,6 +274,69 @@ const MerlinExport = (() => {
     // ---------------------------------------------------------------------------
     // Boot
     // ---------------------------------------------------------------------------
+
+    // Mermaid renders in the live page (it measures text), in a temporary
+    // element of the body: an <img> in a label or the <image> of an image
+    // node would load there, before the DOM guard sees the diagram. While
+    // mermaid.render runs, a <base href="about:blank"> makes every relative
+    // URL unresolvable, so nothing loads; the diagram then lands in the inert
+    // document, where finalize guards it before it is adopted. Mermaid also
+    // loads a node's image itself (`new Image(); img.src = ...`): every
+    // Image() goes through the guard and resolves against the page's own
+    // URL, a target outside the manifest becoming an empty image so the
+    // diagram still renders.
+    const EMPTY_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+    function guardMermaidRender(instance) {
+        if (!instance || typeof instance.render !== 'function' || instance.render.merlinGuarded) return instance;
+        const render = instance.render;
+        const guarded = async function (...args) {
+            const base = document.createElement('base');
+            base.setAttribute('href', 'about:blank');
+            document.head.prepend(base);
+            try {
+                return await render.apply(this, args);
+            } finally {
+                base.remove();
+            }
+        };
+        guarded.merlinGuarded = true;
+        try { instance.render = guarded; } catch (_e) { /* left as is */ }
+        return instance;
+    }
+
+    // mermaid.min.js publishes itself with `globalThis.mermaid = ...`: its
+    // render is guarded as it arrives.
+    function installMermaidGuard() {
+        let instance = window.mermaid;
+        Object.defineProperty(window, 'mermaid', {
+            configurable: true,
+            get() { return instance; },
+            set(value) { instance = guardMermaidRender(value); },
+        });
+        if (instance) guardMermaidRender(instance);
+    }
+
+    function installImageGuard(ctx) {
+        const NativeImage = window.Image;
+        const native = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+        function GuardedImage(width, height) {
+            const img = arguments.length > 1 ? new NativeImage(width, height)
+                : (arguments.length ? new NativeImage(width) : new NativeImage());
+            Object.defineProperty(img, 'src', {
+                configurable: true,
+                get() { return native.get.call(img); },
+                set(value) {
+                    const resolved = resolveRef(value, 'load', ctx);
+                    const target = !resolved ? EMPTY_IMAGE : (resolved.pass ? urlStrip(value) : resolved.url);
+                    native.set.call(img, new URL(target, document.URL).href);
+                },
+            });
+            return img;
+        }
+        GuardedImage.prototype = NativeImage.prototype;
+        window.Image = GuardedImage;
+    }
 
     function scrollToHash(container) {
         const id = decodeLenient(window.location.hash.slice(1));
@@ -269,13 +362,17 @@ const MerlinExport = (() => {
         }
         const page = JSON.parse(dataEl.textContent);
         const manifest = window.MERLIN_EXPORT_MANIFEST || { files: {} };
-        const body = await MerlinMarkdown.render(page.markdown, makeHost(page, manifest.files || {}));
+        const files = manifest.files || {};
+        installImageGuard({ files, aliases: page.aliases || {}, sitePath: page.path, output: page.output });
+        installMermaidGuard();
+        const body = await MerlinMarkdown.render(page.markdown, makeHost(page, files));
         frame.appendChild(body);
         document.documentElement.setAttribute('data-rendered', 'true');
         scrollToHash(body);
     }
 
     return {
+        animatesUrl,
         assetsUrl,
         boot,
         attrLoadsUrl,
@@ -288,6 +385,7 @@ const MerlinExport = (() => {
         relativeUrl,
         resolveRef,
         splitRef,
+        urlStrip,
     };
 })();
 
