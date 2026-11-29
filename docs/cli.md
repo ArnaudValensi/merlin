@@ -26,6 +26,9 @@ there, not here: this page is the map.
 - `merlin workspace`: list, inspect and restore the saved points of your
   tmux workspace, with Merlin running or not; see
   [Terminal](terminal.md#get-your-workspace-back).
+- `merlin export md`: write markdown documents, their images and the
+  documents they link as a static site rendered like the Files page; see
+  [Export](export.md).
 - `merlin skills`: list every agent skill and where it comes from (core,
   an extension, or your personal skills), in precedence order; see
   [Extensions](extensions.md).

@@ -85,8 +85,8 @@ The cut reasons, as the plan prints them and as the JSON names them:
 | unsupported link | `unsupported_link` (`file:`, `javascript:`, `//host`...) | no |
 
 A YAML frontmatter is removed from the exported page (the Files page shows
-it as it is). The tab title is the frontmatter `title`, else the first
-heading, else the file name.
+it as it is). The tab title is the frontmatter `title`, else the text of
+the first level-1 heading (`# Title`), else the file name.
 
 ## The plan
 
@@ -97,8 +97,9 @@ docs/files.md                          8 KB   entry
 ├─ docs/files/phone-image-viewer.jpg  59 KB   image
 ├─ docs/files/phone-stl-viewer.jpg    25 KB   image
 ├─ terminal.md                                cut: not followed (--follow)
-└─ commits.md                                 cut: not followed (--follow)
-4 files, 126 KB · 2 links cut · renderer 290 KB
+├─ commits.md                                 cut: not followed (--follow)
+└─ export.md                                  cut: not followed (--follow)
+4 files, 126 KB · 3 links cut · renderer 290 KB
 ```
 
 Every exported file with its size and kind, under the document that first
@@ -113,7 +114,8 @@ a page has a diagram).
 ## The JSON plan (version 1, stable)
 
 `--json` prints the same plan for scripts. This is a stable interface:
-fields are only added, never renamed or removed, within version 1.
+fields are only added, never renamed or removed, within version 1. The
+plan above as JSON, two of its four files and one of its three cuts shown:
 
 ```json
 {
@@ -122,7 +124,7 @@ fields are only added, never renamed or removed, within version 1.
   "boundary": {"kind": "git", "root": "/home/me/merlin"},
   "files": [
     {"path": "docs/files.md", "source": "/home/me/merlin/docs/files.md",
-     "output": "files.html", "kind": "entry", "bytes": 8293, "via": null},
+     "output": "files.html", "kind": "entry", "bytes": 8484, "via": null},
     {"path": "docs/files/phone-files.jpg",
      "source": "/home/me/merlin/docs/files/phone-files.jpg",
      "output": "files/phone-files.jpg", "kind": "image", "bytes": 33955,
@@ -132,8 +134,8 @@ fields are only added, never renamed or removed, within version 1.
     {"target": "terminal.md", "resolved": "/home/me/merlin/docs/terminal.md",
      "from": "docs/files.md", "kind": "link", "reason": "not_followed"}
   ],
-  "totals": {"files": 4, "bytes": 128578, "cut": 2,
-             "renderer_bytes": 296448, "site_bytes": 425026},
+  "totals": {"files": 4, "bytes": 128769, "cut": 3,
+             "renderer_bytes": 296448, "site_bytes": 425217},
   "out": null
 }
 ```

@@ -53,6 +53,7 @@ Start here, then one doc per piece of Merlin:
 - [Terminal](docs/terminal.md): the web terminal, touch gestures, mobile toolbar, clipboard, voice input
 - [Your agent](docs/agents.md): running Claude Code or Codex with Merlin's skills, windows and notifications
 - [Files](docs/files.md): file browser, code viewer, image and 3D model preview
+- [Export](docs/export.md): `merlin export md`, markdown documents as a static site rendered like the Files page, to share outside Merlin
 - [Commits](docs/commits.md): git history and diffs, review your agent's work from your phone
 - [Jobs](docs/jobs.md): agent or command runs on a schedule, a webhook, or on demand, each in its own tmux window; notifications and history
 - [Notifications](docs/notifications.md): how Merlin tells you an agent finished or asks, in the page and on your phone
