@@ -12,6 +12,7 @@ dependencies = [
     "faster-whisper; sys_platform != 'darwin' or platform_machine == 'arm64'",
     "httpx",
     "jinja2",
+    "markdown-it-py",
     "pydantic",
     "python-dotenv",
     "python-multipart",

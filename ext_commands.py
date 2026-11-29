@@ -49,6 +49,7 @@ CORE_COMMANDS: tuple[str, ...] = (
     "job",
     "review",
     "workspace",
+    "export",
     "dashboard-url",
 )
 

@@ -458,6 +458,12 @@ def _delegate_review(argv: list[str]) -> None:
     sys.exit(review_main(argv, prog="merlin review"))
 
 
+def _delegate_export(argv: list[str]) -> None:
+    from export.cli import main as export_main
+
+    sys.exit(export_main(argv, prog="merlin export"))
+
+
 def _delegate_workspace(argv: list[str]) -> None:
     from workspace.cli import main as workspace_main
 
@@ -477,6 +483,10 @@ DELEGATED_COMMANDS: dict[str, tuple] = {
     "review": (
         _delegate_review,
         "Read and answer the user's code reviews (list/show/diff/comment/reply/resolve)",
+    ),
+    "export": (
+        _delegate_export,
+        "Export markdown documents as a static site (md), rendered like the Files page",
     ),
     "workspace": (
         _delegate_workspace,
