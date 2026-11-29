@@ -1,0 +1,451 @@
+"""E2E tests of `merlin export md`: the exported site in a real browser.
+
+The site is written by the real command into a temp directory and served by
+a local static server (`http.server`, a free port), like the share server's
+`file_server`. Covered:
+
+- parity: the fixture document rendered by the Files page (a throwaway
+  Merlin, conftest.py) and by the export gives the same `.markdown-body`
+  once the URL attributes and the mermaid ids are set aside;
+- the guard: a page whose markdown is tampered after the export (links and
+  images to files that sit in the served directory but were not exported,
+  reference links, raw HTML of every loading kind) renders with no
+  reference outside the manifest, never requests those files, and keeps the
+  link texts;
+- no request leaves the site;
+- links between pages with a fragment, the in-page anchor scroll,
+  `index.html`, mermaid, the theme tokens.
+"""
+
+import functools
+import http.server
+import json
+import re
+import subprocess
+import sys
+import textwrap
+import threading
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright")
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from export.site import inline_json  # noqa: E402
+
+FLOW_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">'
+    '<rect width="100" height="50" fill="#222"/></svg>'
+)
+
+ENTRY = textwrap.dedent("""\
+    # Export Parity
+
+    Paragraph with **bold**, *italic*, ~~struck~~ and `inline code`.
+
+    See [the other page](other.md#far-section), [external](https://example.com)
+    and [the anchor](#anchor-target).
+
+    ## Code
+
+    ```python
+    def hello():
+        return "world"
+    ```
+
+    ## Table
+
+    | Col A | Col B |
+    |-------|-------|
+    | one   | two   |
+
+    ## Tasks
+
+    - [x] done
+    - [ ] todo
+
+    > A quoted note.
+
+    ![diagram](img/flow.svg)
+
+    ```mermaid
+    graph LR
+        A --> B
+    ```
+
+    ![flow](diagram.mmd)
+
+    PADDING
+
+    ### Anchor Target
+
+    The end.
+    """).replace("PADDING", "\n\n".join(f"Filler paragraph {i}." for i in range(60)))
+
+OTHER = (
+    "# Other\n\n[Back](entry.md)\n\n"
+    + "\n\n".join(f"Line {i}." for i in range(80))
+    + "\n\n## Far Section\n\n"
+    + "\n\n".join(f"After {i}." for i in range(80))
+    + "\n"
+)
+
+# Written into the served directory after the export: never exported, so
+# never referenced or requested by a page.
+SECRETS = ("secret.md", "secret.png", "secret.css", "secret.mp4")
+
+TAMPERED = textwrap.dedent("""\
+    # Tampered
+
+    [ref link][r] and [inline](secret.md) and [kept](other.md) ![alt img](secret.png)
+
+    [r]: secret.md
+
+    <a href="secret.md">raw a</a> <img src="secret.png" alt="raw img"> <img src="img/flow.svg" alt="ok img">
+
+    <a href="../outside.md">climb</a> <a href="%2E%2E/docs/secret.md">encoded climb</a> <a href="/docs/secret.md">absolute</a>
+
+    <iframe src="secret.md"></iframe>
+    <iframe srcdoc="<img src='secret.png'>"></iframe>
+    <video controls poster="secret.png"><source src="secret.mp4"></video>
+    <picture><source srcset="secret.png 1x, img/flow.svg 2x"><img src="img/flow.svg" alt="pic"></picture>
+    <div style="background:url(secret.png)">styled</div>
+    <div style="background:u\\72 l(secret.png)">escaped</div>
+    <object data="secret.md"></object>
+    <embed src="secret.png">
+    <form action="secret.md"><button formaction="secret.md">go</button></form>
+    <table background="secret.png"><tr><td>cell</td></tr></table>
+    <svg width="10" height="10"><image href="secret.png" width="5" height="5"/><a xlink:href="secret.md"><text>svg link</text></a><rect fill="url(secret.png#g)" width="2" height="2"/></svg>
+    <link rel="stylesheet" href="secret.css">
+    <base href="http://evil.example/">
+    <meta http-equiv="refresh" content="0; url=secret.md">
+    <style>body { background: url(secret.png); }</style>
+    <a href="secret.md" ping="secret.md">pinged</a>
+    """)
+
+# The attributes that can load or link, read back after the render.
+URL_ATTRS = (
+    "href",
+    "src",
+    "srcset",
+    "poster",
+    "data",
+    "action",
+    "formaction",
+    "xlink:href",
+    "background",
+    "ping",
+)
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def repo(tmp_path_factory):
+    root = tmp_path_factory.mktemp("export-repo")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    docs = root / "docs"
+    (docs / "img").mkdir(parents=True)
+    (docs / "entry.md").write_text(ENTRY)
+    (docs / "other.md").write_text(OTHER)
+    (docs / "img/flow.svg").write_text(FLOW_SVG)
+    (docs / "diagram.mmd").write_text("graph TD\n    X[Start] --> Y[End]\n")
+    return root
+
+
+def run_export(cwd: Path, *argv: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "cli.py"), "export", "md", *argv],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.fixture(scope="module")
+def site(repo, tmp_path_factory):
+    out = tmp_path_factory.mktemp("export-site") / "site"
+    result = run_export(repo, "docs/entry.md", "--follow", "--out", str(out))
+    assert result.returncode == 0, result.stderr
+    for name in SECRETS:
+        (out / name).write_text("secret")
+    # The tampered page: the entry's page with markdown the walk never saw.
+    html = (out / "entry.html").read_text()
+    block = re.compile(
+        r'(<script type="application/json" id="merlin-export-page">)(.*?)(</script>)',
+        re.S,
+    )
+    data = json.loads(block.search(html).group(2))
+    data["markdown"] = TAMPERED
+    tampered = block.sub(
+        lambda m: m.group(1) + inline_json(data) + m.group(3), html, count=1
+    )
+    (out / "tampered.html").write_text(tampered)
+    return out
+
+
+@pytest.fixture(scope="module")
+def static_url(site):
+    handler = functools.partial(_QuietHandler, directory=str(site))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture(scope="module", params=["chromium", "firefox"])
+def browser(request):
+    with sync_playwright() as p:
+        b = getattr(p, request.param).launch(headless=True)
+        yield b
+        b.close()
+
+
+def open_page(browser, url: str, requests: list[str] | None = None, **ctx):
+    context = browser.new_context(**{"viewport": {"width": 1200, "height": 800}, **ctx})
+    page = context.new_page()
+    if requests is not None:
+        page.on("request", lambda r: requests.append(r.url))
+    page.goto(url)
+    page.wait_for_selector("html[data-rendered]", state="attached", timeout=20000)
+    return page
+
+
+# A .markdown-body with the URL attributes removed, mermaid ids numbered
+# away, and each diagram reduced to its text (its geometry follows font
+# loading, which is not what parity is about).
+NORMALISED_BODY = """() => {
+    const body = document.querySelector('.markdown-body').cloneNode(true);
+    body.querySelectorAll('.mermaid-diagram svg').forEach(svg => {
+        const marker = document.createElement('svg-text');
+        marker.textContent = svg.textContent.replace(/\\s+/g, ' ').trim();
+        svg.replaceWith(marker);
+    });
+    body.querySelectorAll('*').forEach(el => {
+        for (const a of ['href', 'src', 'data-internal', 'target', 'rel']) el.removeAttribute(a);
+    });
+    return body.innerHTML.replace(/mermaid-\\d+/g, 'mermaid-N');
+}"""
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
+def test_parity_with_the_files_page(browser, server, repo, static_url):
+    exported = open_page(browser, f"{static_url}/entry.html")
+    exported.wait_for_function(
+        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
+    )
+
+    files = browser.new_context(viewport={"width": 1200, "height": 800}).new_page()
+    files.goto(f"{server}/files{repo / 'docs/entry.md'}")
+    files.wait_for_function(
+        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
+    )
+
+    ours = exported.evaluate(NORMALISED_BODY)
+    theirs = files.evaluate(NORMALISED_BODY)
+    assert "hljs" in ours and "<table>" in ours and 'type="checkbox"' in ours
+    assert "<blockquote>" in ours and '<img alt="diagram">' in ours
+    assert ours.count('class="mermaid-diagram"') == 2
+    assert ours == theirs
+    exported.context.close()
+    files.context.close()
+
+
+def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url, site):
+    requests: list[str] = []
+    page = open_page(browser, f"{static_url}/tampered.html", requests)
+    page.wait_for_load_state("networkidle")
+    manifest_outputs = set(
+        json.loads(
+            (site / "merlin-assets/manifest.js")
+            .read_text()
+            .split("window.MERLIN_EXPORT_MANIFEST = ", 1)[1]
+            .rsplit(";", 1)[0]
+        )["files"].values()
+    )
+    found = page.evaluate(
+        """(names) => {
+        const body = document.querySelector('.markdown-body');
+        const out = [];
+        body.querySelectorAll('*').forEach(el => {
+            for (const attr of el.attributes) {
+                if (names.includes(attr.name) || attr.name === 'srcdoc'
+                    || (attr.name === 'style' && /url/i.test(attr.value))
+                    || /url\\s*\\(\\s*['"]?\\s*[^#'"\\s]/i.test(attr.value)) {
+                    out.push([el.tagName.toLowerCase(), attr.name, attr.value]);
+                }
+            }
+        });
+        return {
+            refs: out,
+            removed: body.querySelectorAll('base, link, meta, script').length,
+            styles: body.querySelectorAll('style').length,
+            text: body.textContent,
+            cut: Array.from(body.querySelectorAll('span.export-cut')).map(s => s.textContent),
+        };
+    }""",
+        list(URL_ATTRS),
+    )
+    base = f"{static_url}/"
+    for tag, name, value in found["refs"]:
+        assert name in URL_ATTRS, (tag, name, value)
+        for candidate in (
+            [c.strip().split()[0] for c in value.split(",")]
+            if name == "srcset"
+            else [value]
+        ):
+            absolute = page.evaluate("(v) => new URL(v, location.href).href", candidate)
+            assert absolute.startswith(base), (tag, name, value)
+            path = absolute[len(base) :].split("#")[0]
+            assert path in manifest_outputs, (tag, name, value)
+    # What stayed linked is what the manifest has.
+    kept = {(t, n, v) for t, n, v in found["refs"]}
+    assert ("a", "href", "other.html") in kept
+    assert ("img", "src", "img/flow.svg") in kept
+    assert ("source", "srcset", "img/flow.svg 2x") in kept
+    assert found["removed"] == 0 and found["styles"] == 0
+    for text in (
+        "ref link",
+        "inline",
+        "raw a",
+        "climb",
+        "encoded climb",
+        "absolute",
+        "svg link",
+        "pinged",
+        "styled",
+        "escaped",
+    ):
+        assert text in found["text"], text
+    assert "alt img" in found["cut"] and "raw img" in found["cut"]
+    leaked = [r for r in requests if "secret" in r or "outside" in r or "evil" in r]
+    assert leaked == []
+
+
+def test_no_request_leaves_the_site(browser, static_url):
+    requests: list[str] = []
+    page = open_page(browser, f"{static_url}/index.html", requests)
+    page.wait_for_function(
+        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
+    )
+    page.wait_for_load_state("networkidle")
+    assert requests
+    outside = [r for r in requests if not r.startswith(static_url + "/")]
+    assert outside == []
+    assert any(r.endswith("/merlin-assets/mermaid.min.js") for r in requests)
+    assert any(r.endswith(".woff2") for r in requests)
+    page.context.close()
+
+
+def test_index_opens_the_entry(browser, static_url):
+    page = open_page(browser, f"{static_url}/")
+    assert page.url == f"{static_url}/entry.html"
+    assert page.title() == "Export Parity"
+    assert page.locator(".markdown-body h1").text_content() == "Export Parity"
+    page.context.close()
+
+
+def test_a_link_to_another_page_lands_on_its_section(browser, static_url):
+    page = open_page(browser, f"{static_url}/entry.html")
+    page.click("a:text('the other page')")
+    page.wait_for_url(f"{static_url}/other.html#far-section")
+    page.wait_for_selector("html[data-rendered]", state="attached")
+    page.wait_for_function(
+        "Math.abs(document.getElementById('far-section').getBoundingClientRect().top) < 50"
+    )
+    assert page.evaluate("window.scrollY") > 0
+    page.click("a:text('Back')")
+    page.wait_for_url(f"{static_url}/entry.html")
+    page.context.close()
+
+
+def test_the_in_page_anchor_scrolls(browser, static_url):
+    page = open_page(browser, f"{static_url}/entry.html")
+    assert page.evaluate("window.scrollY") == 0
+    page.click("a:text('the anchor')")
+    # The target is near the end of the page: it cannot reach the top, it
+    # comes into view.
+    page.wait_for_function(
+        """() => {
+        const r = document.getElementById('anchor-target').getBoundingClientRect();
+        return window.scrollY > 0 && r.top >= 0 && r.bottom <= window.innerHeight;
+    }"""
+    )
+    page.context.close()
+
+
+def test_mermaid_renders_the_fence_and_the_mmd_image(browser, static_url):
+    page = open_page(browser, f"{static_url}/entry.html")
+    page.wait_for_function(
+        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
+    )
+    texts = page.eval_on_selector_all(
+        ".markdown-body .mermaid-diagram svg", "els => els.map(e => e.textContent)"
+    )
+    assert any("Start" in t and "End" in t for t in texts)
+    assert page.locator(".mermaid-error").count() == 0
+    page.context.close()
+
+
+def test_the_theme_tokens_apply(browser, static_url):
+    page = open_page(browser, f"{static_url}/entry.html")
+    token = page.evaluate(
+        "getComputedStyle(document.documentElement).getPropertyValue('--bg-primary').trim()"
+    )
+    assert token.startswith("#")
+    rgb = tuple(int(token[i : i + 2], 16) for i in (1, 3, 5))
+    background = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert background == "rgb({}, {}, {})".format(*rgb)
+    family = page.evaluate(
+        "getComputedStyle(document.querySelector('.markdown-body')).fontFamily"
+    )
+    assert "Geist" in family
+    page.context.close()
+
+
+def test_the_frame_goes_edge_to_edge_on_a_phone(browser, static_url):
+    page = open_page(
+        browser,
+        f"{static_url}/entry.html",
+        viewport={"width": 390, "height": 844},
+    )
+    frame = page.evaluate(
+        """() => {
+        const s = getComputedStyle(document.getElementById('export-content'));
+        return [s.borderLeftStyle, s.borderTopStyle, s.borderTopLeftRadius,
+                document.getElementById('export-content').getBoundingClientRect().width];
+    }"""
+    )
+    assert frame[:3] == ["none", "solid", "0px"]
+    assert frame[3] == 390
+    page.context.close()
+
+
+def test_a_page_opened_from_file_renders(browser, site):
+    page = open_page(browser, (site / "entry.html").as_uri())
+    page.wait_for_function(
+        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
+    )
+    assert page.locator(".markdown-body h1").text_content() == "Export Parity"
+    href = page.get_attribute("a:text('the other page')", "href")
+    assert href == "other.html#far-section"
+    page.context.close()

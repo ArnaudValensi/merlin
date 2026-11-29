@@ -256,6 +256,8 @@ class PlanFile:
     title: str = ""
     mermaid: bool = False
     aliases: dict[str, str] = field(default_factory=dict)  # target -> site path
+    mmd: list[str] = field(default_factory=list)  # site paths of its .mmd images
+    mmd_sources: set[str] = field(default_factory=set, repr=False)  # their real paths
 
     @property
     def page(self) -> bool:
@@ -557,6 +559,7 @@ class _Walk:
                     for target, real in self.alias_targets.get(f.source, {}).items()
                     if real in site_paths
                 }
+                f.mmd = sorted(site_paths[r] for r in f.mmd_sources if r in site_paths)
         return Plan(
             entry=files[0].path,
             boundary_kind=self.boundary_kind,
@@ -649,6 +652,7 @@ class _Walk:
         mermaid, whatever kind the file was first embedded as."""
         if real.lower().endswith(".mmd"):
             page.mermaid = True
+            page.mmd_sources.add(real)
 
     def classify(self, page: PlanFile, ref: Ref, real: str):
         """None when the target goes in, else (reason, deferred)."""

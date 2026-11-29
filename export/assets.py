@@ -19,6 +19,8 @@ RENDERER_ASSETS: tuple[tuple[str, str], ...] = (
     ("markdown-render.js", "files/static/markdown-render.js"),
     ("markdown-render.css", "files/static/markdown-render.css"),
     ("theme.css", "static/theme.css"),
+    ("export.js", "export/static/export.js"),
+    ("export.css", "export/static/export.css"),
     ("marked.min.js", "static/vendor/marked.min.js"),
     ("highlight.min.js", "static/vendor/highlight.min.js"),
     (

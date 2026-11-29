@@ -1,0 +1,63 @@
+/* The page frame of an exported markdown page (merlin export md): the Files
+   viewer's frame without its chrome. No .markdown-body rule here: those live
+   in markdown-render.css, shared with the Files page. The colour tokens come
+   from theme.css. */
+
+/* The base the dashboard gives every page (dashboard.css), which the
+   markdown rules are written against. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+
+body {
+    font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    line-height: 1.5;
+    min-height: 100vh;
+}
+
+/* The frame: the .file-content border and radius of the Files viewer. */
+.export-page {
+    padding: 16px;
+}
+
+.export-frame {
+    max-width: 960px;
+    margin: 0 auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.export-error,
+.export-noscript {
+    padding: 24px;
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+/* The redirect page of index.html. */
+.export-redirect {
+    padding: 24px;
+    font-size: 15px;
+}
+
+.export-redirect a { color: var(--accent-green); }
+
+/* At the Files mobile breakpoint the frame goes edge to edge. */
+@media (max-width: 768px) {
+    .export-page {
+        padding: 12px 0;
+    }
+
+    .export-frame {
+        border-radius: 0;
+        border-left: none;
+        border-right: none;
+    }
+}
