@@ -214,6 +214,15 @@ const MerlinExport = (() => {
         });
     }
 
+    // `href` links on <a> and <area> (HTML or SVG); on any other element
+    // (<image>, <use>, <feImage>...) it loads, and a `data:` image passes
+    // there, as in an <img src>: mermaid draws its C4 person icons that way.
+    function attributeKind(el, name) {
+        if (name === 'href') return /^(a|area)$/i.test(el.localName) ? 'link' : 'load';
+        if (LINK_ATTRS.has(name)) return 'link';
+        return LOAD_ATTRS.has(name) ? 'load' : null;
+    }
+
     function guardAttribute(el, attr, name, ctx) {
         const value = attr.value;
         if (REMOVED_ATTRS.has(name)) { el.removeAttributeNode(attr); return; }
@@ -226,7 +235,7 @@ const MerlinExport = (() => {
             if (kept === null) el.removeAttributeNode(attr); else attr.value = kept;
             return;
         }
-        const kind = LINK_ATTRS.has(name) ? 'link' : (LOAD_ATTRS.has(name) ? 'load' : null);
+        const kind = attributeKind(el, name);
         if (kind === null) {
             if (!isTextAttribute(name) && attrLoadsUrl(value)) el.removeAttributeNode(attr);
             return;
@@ -374,6 +383,7 @@ const MerlinExport = (() => {
     return {
         animatesUrl,
         assetsUrl,
+        attributeKind,
         boot,
         attrLoadsUrl,
         cssCanLoad,

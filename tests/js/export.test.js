@@ -183,3 +183,17 @@ test('an SVG animation of a URL attribute is recognised', () => {
     assert.ok(!X.animatesUrl(el('animate', 'opacity')));
     assert.ok(!X.animatesUrl(el('a', 'href')));
 });
+
+test('href links on <a> and <area>, loads on any other element', () => {
+    const el = (localName) => ({ localName });
+    assert.equal(X.attributeKind(el('a'), 'href'), 'link');
+    assert.equal(X.attributeKind(el('AREA'), 'href'), 'link');
+    assert.equal(X.attributeKind(el('image'), 'href'), 'load');
+    assert.equal(X.attributeKind(el('use'), 'href'), 'load');
+    assert.equal(X.attributeKind(el('form'), 'action'), 'link');
+    assert.equal(X.attributeKind(el('video'), 'poster'), 'load');
+    assert.equal(X.attributeKind(el('rect'), 'fill'), null);
+    // So a data: image passes on an <image>, not on a link.
+    assert.equal(url('data:image/png;base64,AAA', 'load'), 'PASS');
+    assert.equal(url('data:image/png;base64,AAA', 'link'), null);
+});

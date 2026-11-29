@@ -80,6 +80,13 @@ ENTRY = textwrap.dedent("""\
 
     ![flow](diagram.mmd)
 
+    ```mermaid
+    C4Context
+        Person(user, "User", "Someone")
+        System(sys, "System", "Does things")
+        Rel(user, sys, "Uses")
+    ```
+
     PADDING
 
     ### Anchor Target
@@ -147,6 +154,11 @@ TAMPERED = textwrap.dedent("""\
 # The .mmd image of the tampered page, with a click to a file not exported.
 TAMPERED_MMD = 'graph TD\n    X[Start] --> Y[End]\n    click Y "secret.md"\n'
 
+
+# The entry page has three diagrams: a fence, a .mmd image and a C4 diagram.
+ENTRY_DIAGRAMS_DRAWN = (
+    "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 3"
+)
 
 # The attributes that can load or link, read back after the render.
 URL_ATTRS = (
@@ -273,6 +285,19 @@ NORMALISED_BODY = """() => {
 }"""
 
 
+# Each diagram's structure: its element count, the hrefs of its images and its
+# stylesheet, mermaid ids numbered away.
+DIAGRAM_SHAPES = """() => Array.from(
+    document.querySelectorAll('.markdown-body .mermaid-diagram svg')
+).map(svg => ({
+    elements: svg.querySelectorAll('*').length,
+    images: Array.from(svg.querySelectorAll('image')).map(
+        i => i.getAttribute('href') || i.getAttribute('xlink:href') || ''),
+    style: Array.from(svg.querySelectorAll('style'))
+        .map(s => s.textContent).join('').replace(/mermaid-\\d+/g, 'mermaid-N'),
+}))"""
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -280,22 +305,27 @@ NORMALISED_BODY = """() => {
 
 def test_parity_with_the_files_page(browser, server, repo, static_url):
     exported = open_page(browser, f"{static_url}/entry.html")
-    exported.wait_for_function(
-        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
-    )
+    exported.wait_for_function(ENTRY_DIAGRAMS_DRAWN)
 
     files = browser.new_context(viewport={"width": 1200, "height": 800}).new_page()
     files.goto(f"{server}/files{repo / 'docs/entry.md'}")
-    files.wait_for_function(
-        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
-    )
+    files.wait_for_function(ENTRY_DIAGRAMS_DRAWN)
 
     ours = exported.evaluate(NORMALISED_BODY)
     theirs = files.evaluate(NORMALISED_BODY)
     assert "hljs" in ours and "<table>" in ours and 'type="checkbox"' in ours
     assert "<blockquote>" in ours and '<img alt="diagram">' in ours
-    assert ours.count('class="mermaid-diagram"') == 2
+    assert ours.count('class="mermaid-diagram"') == 3
     assert ours == theirs
+    # The diagrams went through the export's guard whole: the same structure,
+    # the same images (the C4 person icon is a data: image) and the same
+    # stylesheet as on the Files page.
+    shapes = exported.evaluate(DIAGRAM_SHAPES)
+    assert shapes == files.evaluate(DIAGRAM_SHAPES)
+    assert all(shape["style"] for shape in shapes)
+    assert any(
+        href.startswith("data:image/") for shape in shapes for href in shape["images"]
+    )
     exported.context.close()
     files.context.close()
 
@@ -320,7 +350,7 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
             for (const attr of el.attributes) {
                 if (names.includes(attr.name) || attr.name === 'srcdoc'
                     || (attr.name === 'style' && /url/i.test(attr.value))
-                    || /url\\s*\\(\\s*['"]?\\s*[^#'"\\s]/i.test(attr.value)) {
+                    || /url\\s*\\(\\s*['"]?\\s*[^#'"\\s]|image-set\\s*\\(|image\\s*\\(|src\\s*\\(|cross-fade\\s*\\(|element\\s*\\(/i.test(attr.value)) {
                     out.push([el.tagName.toLowerCase(), attr.name, attr.value]);
                 }
             }
@@ -333,6 +363,12 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
             diagramCss: Array.from(body.querySelectorAll('.mermaid-diagram style'))
                 .map(s => s.textContent).join('\\n'),
             diagrams: body.querySelectorAll('.mermaid-diagram svg').length,
+            diagramStyles: Array.from(body.querySelectorAll('.mermaid-diagram svg'))
+                .map(svg => Array.from(svg.querySelectorAll('style'))
+                    .map(st => st.textContent).join('').length),
+            urlAnimations: Array.from(body.querySelectorAll('*')).filter(el =>
+                /^(set|animate|animatemotion|animatetransform|animatecolor)$/i.test(el.localName)
+                && /^\\s*(xlink:)?(href|src)\\s*$/i.test(el.getAttribute('attributeName') || '')).length,
             text: body.textContent,
             cut: Array.from(body.querySelectorAll('span.export-cut')).map(s => s.textContent),
         };
@@ -363,6 +399,9 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
     assert found["removed"] == 0 and found["styles"] == 0
     # Mermaid's own styles stay, pointing only into the page.
     assert found["diagrams"] == 2
+    assert all(length > 0 for length in found["diagramStyles"])
+    # The SMIL <set attributeName="href"> elements are gone.
+    assert found["urlAnimations"] == 0
     assert re.findall(r"url\(\s*['\"]?\s*([^#'\")\s])", found["diagramCss"]) == []
     for text in (
         "ref link",
@@ -392,9 +431,7 @@ def test_the_guard_cuts_every_reference_outside_the_manifest(browser, static_url
 def test_no_request_leaves_the_site(browser, static_url):
     requests: list[str] = []
     page = open_page(browser, f"{static_url}/index.html", requests)
-    page.wait_for_function(
-        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
-    )
+    page.wait_for_function(ENTRY_DIAGRAMS_DRAWN)
     settle(page)
     assert requests
     outside = [r for r in requests if not r.startswith(static_url + "/")]
@@ -443,9 +480,7 @@ def test_the_in_page_anchor_scrolls(browser, static_url):
 
 def test_mermaid_renders_the_fence_and_the_mmd_image(browser, static_url):
     page = open_page(browser, f"{static_url}/entry.html")
-    page.wait_for_function(
-        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
-    )
+    page.wait_for_function(ENTRY_DIAGRAMS_DRAWN)
     texts = page.eval_on_selector_all(
         ".markdown-body .mermaid-diagram svg", "els => els.map(e => e.textContent)"
     )
@@ -490,9 +525,7 @@ def test_the_frame_goes_edge_to_edge_on_a_phone(browser, static_url):
 
 def test_a_page_opened_from_file_renders(browser, site):
     page = open_page(browser, (site / "entry.html").as_uri())
-    page.wait_for_function(
-        "document.querySelectorAll('.markdown-body .mermaid-diagram svg').length === 2"
-    )
+    page.wait_for_function(ENTRY_DIAGRAMS_DRAWN)
     assert page.locator(".markdown-body h1").text_content() == "Export Parity"
     href = page.get_attribute("a:text('the other page')", "href")
     assert href == "other.html#far-section"
