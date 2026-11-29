@@ -178,8 +178,13 @@ const MerlinMarkdown = (() => {
     // Render
     // ---------------------------------------------------------------------------
 
+    // Replace an element by its children. Moved one by one into a fragment:
+    // spreading the child list into a call would hit the engine's argument
+    // limit on a large element.
     function unwrap(el) {
-        el.replaceWith(...el.childNodes);
+        const frag = el.ownerDocument.createDocumentFragment();
+        while (el.firstChild) frag.appendChild(el.firstChild);
+        el.replaceWith(frag);
     }
 
     function cutImage(img) {
@@ -261,9 +266,9 @@ const MerlinMarkdown = (() => {
 
         if (host.finalize) host.finalize(root);
 
-        const container = document.createElement('div');
-        container.className = 'markdown-body';
-        container.append(...root.childNodes);
+        // Adopt the parsed root itself, in one move whatever the number of
+        // nodes (spreading them into append() overflows on a long document).
+        const container = document.adoptNode(root);
 
         container.querySelectorAll('a[data-internal]').forEach(link => {
             link.addEventListener('click', (e) => {

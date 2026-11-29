@@ -1,0 +1,150 @@
+"""The shared markdown renderer (files/static/markdown-render.js) in a real
+browser, on its own: no Merlin server, a page served by route interception
+from a fake origin with marked and the module, and a host written here.
+
+Covers what node cannot (the DOM): a very long document arrives whole (an
+unbounded argument spread once overflowed Chromium's stack), a cut link with
+many children keeps them all, a host's null cuts links and images, and an
+image the host cut or has not resolved yet is never requested.
+"""
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright")
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+ORIGIN = "http://render.test"
+
+PAGE = """<!doctype html><html><head>
+<script src="/marked.min.js"></script>
+<script src="/markdown-render.js"></script>
+</head><body></body></html>"""
+
+ASSETS = {
+    "/": ("text/html", PAGE.encode()),
+    "/marked.min.js": (
+        "application/javascript",
+        (ROOT / "static/vendor/marked.min.js").read_bytes(),
+    ),
+    "/markdown-render.js": (
+        "application/javascript",
+        (ROOT / "files/static/markdown-render.js").read_bytes(),
+    ),
+    "/ok.png": (
+        "image/svg+xml",
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>',
+    ),
+}
+
+# A host that keeps `keep*` targets and cuts everything else.
+HOST_JS = """
+const host = {
+    mermaidUrl: '/mermaid.min.js',
+    resolveImage: (src) => src.startsWith('keep') ? {url: '/ok.png', mmd: null} : null,
+    resolveLink: (href) => href.startsWith('keep') ? {href: '/kept/' + href, internal: null} : null,
+    mermaidSource: async () => null,
+};
+"""
+
+
+@pytest.fixture(scope="module", params=["chromium", "firefox"])
+def page_factory(request):
+    with sync_playwright() as p:
+        browser = getattr(p, request.param).launch(headless=True)
+        requested: list[str] = []
+
+        def serve(route):
+            path = route.request.url[len(ORIGIN) :].split("?")[0]
+            requested.append(path)
+            if path in ASSETS:
+                ctype, body = ASSETS[path]
+                route.fulfill(status=200, content_type=ctype, body=body)
+            else:
+                route.fulfill(status=404, body=b"")
+
+        def make():
+            requested.clear()
+            page = browser.new_page()
+            page.route(f"{ORIGIN}/**", serve)
+            page.goto(f"{ORIGIN}/")
+            page.wait_for_function("window.MerlinMarkdown && window.marked")
+            return page
+
+        yield make, requested
+        browser.close()
+
+
+def test_a_very_long_document_arrives_whole(page_factory):
+    make, _ = page_factory
+    page = make()
+    counts = page.evaluate(
+        HOST_JS
+        + """(async () => {
+            const el = await MerlinMarkdown.render('x\\n\\n'.repeat(70000), host);
+            document.body.appendChild(el);
+            return [el.className, el.querySelectorAll('p').length,
+                    document.querySelectorAll('.markdown-body p').length];
+        })()"""
+    )
+    assert counts == ["markdown-body", 70000, 70000]
+    page.close()
+
+
+def test_a_cut_link_with_many_children_keeps_them_all(page_factory):
+    make, _ = page_factory
+    page = make()
+    counts = page.evaluate(
+        HOST_JS
+        + """(async () => {
+            const md = '<a href="gone.md">' + '<b>y</b> '.repeat(70000) + '</a>';
+            const el = await MerlinMarkdown.render(md, host);
+            return [el.querySelectorAll('a').length, el.querySelectorAll('b').length];
+        })()"""
+    )
+    assert counts == [0, 70000]
+    page.close()
+
+
+def test_a_null_from_the_host_cuts_links_and_images(page_factory):
+    make, _ = page_factory
+    page = make()
+    html = page.evaluate(
+        HOST_JS
+        + """(async () => {
+            const md = '[kept](keep.md) [gone](gone.md) [ext](https://example.com)\\n\\n'
+                + '![alt text](gone.png) ![](gone2.png) ![k](keep.png)';
+            const el = await MerlinMarkdown.render(md, host);
+            return el.innerHTML;
+        })()"""
+    )
+    assert '<a href="/kept/keep.md">kept</a>' in html
+    assert "gone.md" not in html
+    assert "</a> gone <a" in html  # the cut link's text stays, unlinked
+    assert 'href="https://example.com" target="_blank" rel="noopener"' in html
+    assert '<span class="export-cut">alt text</span>' in html
+    assert "gone2.png" not in html and "gone.png" not in html
+    assert html.count("<img") == 1 and 'src="/ok.png"' in html
+    page.close()
+
+
+def test_no_image_is_requested_before_the_host_resolved_it(page_factory):
+    make, requested = page_factory
+    page = make()
+    page.evaluate(
+        HOST_JS
+        + """(async () => {
+            const md = '![a](gone.png)\\n\\n<img src="raw-gone.png">\\n\\n![k](keep.png)';
+            const el = await MerlinMarkdown.render(md, host);
+            document.body.appendChild(el);
+        })()"""
+    )
+    page.wait_for_function(
+        "[...document.images].every(i => i.complete) && document.images.length === 1"
+    )
+    assert "/ok.png" in requested
+    assert not [p for p in requested if "gone" in p]
+    page.close()
