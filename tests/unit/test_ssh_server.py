@@ -204,9 +204,16 @@ class TestServerStartStop:
 class TestSFTP:
     """SFTP access."""
 
-    def test_sftp_list_directory(self, tmp_merlin_home):
-        """Connect via SFTP, list directory, verify files visible."""
+    def test_sftp_list_directory(self, tmp_merlin_home, tmp_path):
+        """Connect via SFTP, list directory, verify files visible.
+
+        The test lists a directory of its own: the shared /tmp changes under
+        it (a file removed between the server's readdir and its stat fails
+        the whole listing)."""
         port = _free_port()
+        listed = tmp_path / "listed"
+        listed.mkdir()
+        (listed / "visible.txt").write_text("x")
 
         async def _test():
             acceptor = await ssh_server.start_ssh_server(port=port)
@@ -220,9 +227,8 @@ class TestSFTP:
                 password="",
             ) as conn:
                 async with conn.start_sftp_client() as sftp:
-                    # List /tmp — should always exist
-                    entries = await sftp.listdir("/tmp")
-                    assert isinstance(entries, list)
+                    entries = await sftp.listdir(str(listed))
+                    assert "visible.txt" in entries
 
             await ssh_server.stop_ssh_server()
 

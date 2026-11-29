@@ -678,3 +678,84 @@ def test_human_sizes():
     assert human_size(12288) == "12 KB"
     assert human_size(86016) == "84 KB"
     assert human_size(int(2.8 * 1024 * 1024)) == "2.8 MB"
+
+
+# ---------------------------------------------------------------------------
+# Review round of phase 2: what the browser renders, not what a regex sees
+# ---------------------------------------------------------------------------
+
+
+class TestRenderedReferencesOnly:
+    def test_raw_html_is_parsed_like_a_browser(self, repo):
+        write(
+            repo,
+            {
+                "a.md": (
+                    '<img alt="a > b" src="photo.png">\n\n'
+                    "<div title='src=\"secret.toml\"'>Example</div>\n\n"
+                    '<!-- <img src="commented.png"> -->\n\n'
+                    "<script>var s = '<img src=\"scripted.png\">';</script>\n\n"
+                    'Inline <span data-x=\'href="x.md"\'>t</span> and <img src="inline.png" alt="1 > 0">.\n'
+                ),
+                "photo.png": b"p",
+                "secret.toml": "s",
+                "commented.png": b"c",
+                "scripted.png": b"s",
+                "x.md": "x",
+                "inline.png": b"i",
+            },
+        )
+        plan = plan_of(repo, "a.md", follow=True)
+        assert [f.path for f in plan.files] == ["a.md", "photo.png", "inline.png"]
+        assert plan.cut == []
+
+    def test_an_image_alt_text_is_not_walked(self, repo):
+        write(
+            repo,
+            {
+                "a.md": "![![inner](secret.toml) and [l](l.md)](d.mmd)\n",
+                "d.mmd": "graph",
+                "secret.toml": "s",
+                "l.md": "l",
+            },
+        )
+        plan = plan_of(repo, "a.md", follow=True)
+        assert [f.path for f in plan.files] == ["a.md", "d.mmd"]
+        assert plan.cut == []
+
+
+class TestMermaidNeed:
+    @pytest.mark.parametrize(
+        "body",
+        ["[source](d.mmd) ![diagram](d.mmd)\n", "![diagram](d.mmd) [source](d.mmd)\n"],
+    )
+    def test_an_mmd_image_needs_mermaid_whatever_reached_it_first(self, repo, body):
+        write(repo, {"a.md": body, "d.mmd": "graph"})
+        plan = plan_of(repo, "a.md", include=["d.mmd"])
+        assert plan.mermaid is True
+        assert plan.files[0].mermaid is True
+        assert "mermaid.min.js" in [name for name, _src in plan.renderer]
+
+    def test_an_mmd_first_linked_by_an_earlier_page_then_used_as_an_image(self, repo):
+        write(
+            repo,
+            {
+                "a.md": "[s](d.mmd) [b](b.md)\n",
+                "b.md": "![diagram](d.mmd)\n",
+                "d.mmd": "graph",
+            },
+        )
+        plan = plan_of(repo, "a.md", follow=True, include=["d.mmd"])
+        assert [(f.path, f.kind) for f in plan.files] == [
+            ("a.md", "entry"),
+            ("d.mmd", "file"),
+            ("b.md", "link"),
+        ]
+        assert [f.mermaid for f in plan.files if f.page] == [False, True]
+        assert plan.mermaid is True
+
+    def test_an_mmd_only_linked_does_not_need_mermaid(self, repo):
+        write(repo, {"a.md": "[source](d.mmd)\n", "d.mmd": "graph"})
+        plan = plan_of(repo, "a.md", include=["d.mmd"])
+        assert plan.mermaid is False
+        assert "mermaid.min.js" not in [name for name, _src in plan.renderer]

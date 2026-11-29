@@ -17,13 +17,13 @@ here prints, parses arguments or writes: ``site.write_site`` writes.
 
 from __future__ import annotations
 
-import html
 import os
 import posixpath
 import re
 import subprocess
 from collections import deque
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
@@ -51,10 +51,6 @@ INCLUDABLE = {"outside_repository", "outside_directory", "git_ignored", "not_mar
 _SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 _EXTERNAL_LINK = re.compile(r"^(https?:|mailto:)", re.IGNORECASE)
 _EXTERNAL_IMAGE = re.compile(r"^(https?:|data:)", re.IGNORECASE)
-_HTML_TAG = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>")
-_HTML_ATTR = re.compile(
-    r"""(?<![\w-])(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE
-)
 
 
 class UsageError(Exception):
@@ -105,6 +101,35 @@ class Ref:
     raw: str
 
 
+class _HtmlRefs(HTMLParser):
+    """The `src` (an image) and `href` (a link) attributes of the tags of a
+    raw HTML fragment, parsed as a browser does: quoted values, comments and
+    script or style text are not tags."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.refs: list[Ref] = []
+
+    def handle_starttag(self, tag, attrs) -> None:
+        for name, value in attrs:
+            if value is None:
+                continue
+            if name == "src":
+                self.refs.append(Ref("image", value))
+            elif name == "href":
+                self.refs.append(Ref("link", value))
+
+    def handle_startendtag(self, tag, attrs) -> None:
+        self.handle_starttag(tag, attrs)
+
+
+def _html_refs(source: str) -> list[Ref]:
+    parser = _HtmlRefs()
+    parser.feed(source)
+    parser.close()
+    return parser.refs
+
+
 def extract(body: str) -> tuple[list[Ref], bool]:
     """The links and images of a markdown body in document order, and whether
     it has a mermaid fence."""
@@ -112,11 +137,7 @@ def extract(body: str) -> tuple[list[Ref], bool]:
     mermaid = False
 
     def html_refs(source: str) -> None:
-        for tag in _HTML_TAG.finditer(source):
-            for attr in _HTML_ATTR.finditer(tag.group(2)):
-                value = attr.group(2) if attr.group(2) is not None else attr.group(3)
-                kind = "image" if attr.group(1).lower() == "src" else "link"
-                refs.append(Ref(kind, html.unescape(value)))
+        refs.extend(_html_refs(source))
 
     def walk(tokens) -> None:
         nonlocal mermaid
@@ -125,6 +146,9 @@ def extract(body: str) -> tuple[list[Ref], bool]:
                 refs.append(Ref("link", str(token.attrs.get("href", ""))))
             elif token.type == "image":
                 refs.append(Ref("image", str(token.attrs.get("src", ""))))
+                # Its children are the parsed alt text, which renders as the
+                # plain `alt` attribute: nothing in it is a link or an image.
+                continue
             elif token.type in ("html_inline", "html_block"):
                 html_refs(token.content)
             elif token.type == "fence":
@@ -480,10 +504,7 @@ class _Walk:
             cut=[cut for _key, cut in self.cuts],
             site_root=site_root,
             # mermaid.min.js goes when a page has a fence or a .mmd image.
-            mermaid=any(f.mermaid for f in files)
-            or any(
-                f.kind == "image" and f.source.lower().endswith(".mmd") for f in files
-            ),
+            mermaid=any(f.mermaid for f in files),
         )
 
     def walk_page(self, page: PlanFile) -> None:
@@ -498,7 +519,7 @@ class _Walk:
             or os.path.basename(page.source)
         )
         refs, mermaid = extract(body)
-        page.mermaid = mermaid
+        page.mermaid = page.mermaid or mermaid
 
         resolved = [self.resolve(page, ref) for ref in refs]
         if self.boundary_kind == "git":
@@ -561,9 +582,18 @@ class _Walk:
             )
         return "local", target, os.path.realpath(lexical), alias
 
+    @staticmethod
+    def _image_used(page: PlanFile, real: str) -> None:
+        """A .mmd used as an image renders as a diagram: the page needs
+        mermaid, whatever kind the file was first embedded as."""
+        if real.lower().endswith(".mmd"):
+            page.mermaid = True
+
     def classify(self, page: PlanFile, ref: Ref, real: str):
         """None when the target goes in, else (reason, deferred)."""
         if real in self.explicit:
+            if ref.kind == "image":
+                self._image_used(page, real)
             origin = "argument" if real in dict(self.docs) else "include"
             self.embed(
                 real, ref.kind if ref.kind == "image" else "file", page.path, origin
@@ -580,6 +610,7 @@ class _Walk:
             return reason, False
         if ref.kind == "image":
             self.embed(real, "image", page.path)
+            self._image_used(page, real)
             return None
         if is_markdown(real):
             if self.follow:
@@ -724,25 +755,35 @@ def _render_tree(plan: Plan) -> str:
 
     rows: list[tuple[str, str, str]] = []  # (left, size, label)
 
-    def node(f: PlanFile, prefix: str, connector: str) -> None:
+    # Depth first with an explicit stack: a chain of followed documents can
+    # be deeper than Python's recursion limit.
+    stack: list[tuple[PlanFile | Cut, str, str]] = [
+        (f, "", "") for f in reversed(kids.get(None, []))
+    ]
+    while stack:
+        item, prefix, connector = stack.pop()
+        if isinstance(item, Cut):
+            rows.append((prefix + connector + item.target, "", _cut_label(item)))
+            continue
         rows.append(
-            (prefix + connector + f.path, human_size(f.bytes), _label(f, entry))
+            (
+                prefix + connector + item.path,
+                human_size(item.bytes),
+                _label(item, entry),
+            )
         )
+        if not item.page:
+            continue
         child_prefix = prefix + (
             "" if not connector else ("│  " if connector == "├─ " else "   ")
         )
-        items: list = list(kids.get(f.path, [])) if f.page else []
-        items += cuts.get(f.path, []) if f.page else []
-        for i, item in enumerate(items):
-            last = i == len(items) - 1
-            conn = "└─ " if last else "├─ "
-            if isinstance(item, PlanFile):
-                node(item, child_prefix, conn)
-            else:
-                rows.append((child_prefix + conn + item.target, "", _cut_label(item)))
-
-    for f in kids.get(None, []):
-        node(f, "", "")
+        children: list[PlanFile | Cut] = [
+            *kids.get(item.path, []),
+            *cuts.get(item.path, []),
+        ]
+        for i in reversed(range(len(children))):
+            last = i == len(children) - 1
+            stack.append((children[i], child_prefix, "└─ " if last else "├─ "))
 
     width = max(len(left) for left, _s, _l in rows)
     size_width = max(len(size) for _left, size, _l in rows)

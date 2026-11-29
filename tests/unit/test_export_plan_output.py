@@ -363,3 +363,29 @@ def test_the_renderer_assets_exist_and_carry_no_nerd_font():
         "fonts/GeistMono-latin-ext.woff2",
         "fonts/GeistMono-latin.woff2",
     ]
+
+
+def test_the_text_tree_renders_a_chain_deeper_than_the_recursion_limit():
+    import sys
+
+    from export.plan import Plan, PlanFile
+
+    depth = sys.getrecursionlimit() + 500
+    files = []
+    for i in range(depth):
+        f = PlanFile(
+            path=f"d{i}.md",
+            source=f"/r/d{i}.md",
+            kind="entry" if i == 0 else "link",
+            bytes=1,
+            via=None if i == 0 else f"d{i - 1}.md",
+        )
+        f.body = ""
+        files.append(f)
+    plan = Plan("d0.md", "git", "/r", files, [], "/r", False)
+    lines = plan.to_text().splitlines()
+    assert len(lines) == depth + 1
+    assert lines[0].startswith("d0.md")
+    assert lines[1].startswith("└─ d1.md")
+    assert lines[-2].lstrip(" ").startswith(f"└─ d{depth - 1}.md")
+    assert lines[-1].startswith(f"{depth} files")
