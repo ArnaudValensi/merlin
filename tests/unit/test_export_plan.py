@@ -709,6 +709,46 @@ class TestRenderedReferencesOnly:
         assert [f.path for f in plan.files] == ["a.md", "photo.png", "inline.png"]
         assert plan.cut == []
 
+    def test_inline_script_and_style_text_is_not_html(self, repo):
+        write(
+            repo,
+            {
+                "a.md": (
+                    "Text <script>const s = '<img src=\"s.png\">';</script> after ![real](r.png)\n\n"
+                    'Text <style>/* <img src="t.png"> */</style> after <img src="r2.png">\n'
+                ),
+                "s.png": b"s",
+                "t.png": b"t",
+                "r.png": b"r",
+                "r2.png": b"r",
+            },
+        )
+        plan = plan_of(repo, "a.md")
+        assert [f.path for f in plan.files] == ["a.md", "r.png", "r2.png"]
+        assert plan.cut == []
+
+    def test_markdown_inside_an_open_script_renders_as_its_text(self, repo):
+        write(
+            repo,
+            {
+                "a.md": (
+                    "Start <script>\n\n![inside](in.png) [l](l.md)\n\nmore</script> done ![out](out.png)\n\n"
+                    '<textarea>![t](ta.png) <img src="ta2.png"></textarea>\n\n'
+                    'Title <title><img src="ti.png"></title> [after](after.md)\n'
+                ),
+                "in.png": b"i",
+                "l.md": "l",
+                "out.png": b"o",
+                "ta.png": b"t",
+                "ta2.png": b"t",
+                "ti.png": b"t",
+                "after.md": "a",
+            },
+        )
+        plan = plan_of(repo, "a.md", follow=True)
+        assert [f.path for f in plan.files] == ["a.md", "out.png", "after.md"]
+        assert plan.cut == []
+
     def test_an_image_alt_text_is_not_walked(self, repo):
         write(
             repo,
@@ -759,3 +799,29 @@ class TestMermaidNeed:
         plan = plan_of(repo, "a.md", include=["d.mmd"])
         assert plan.mermaid is False
         assert "mermaid.min.js" not in [name for name, _src in plan.renderer]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'A <SCRIPT>x <img src="in.png"></Script > ![o](out.png)',
+        'A <script/> <img src="in.png"></script> <img src="out.png">',
+        'A <!-- <script> --> <img src="out.png">',
+        '<div>\n<style>\n<img src="in.png">\n</style>\n<img src="out.png">\n</div>',
+        'A <scripts> <img src="out.png">',
+    ],
+)
+def test_raw_text_ends_where_a_browser_ends_it(body):
+    from export.plan import extract
+
+    assert [ref.raw for ref in extract(body)[0]] == ["out.png"]
+
+
+def test_a_raw_text_element_keeps_its_own_src():
+    from export.plan import extract
+
+    body = '<iframe src="frame.html"><img src="in.png"></iframe>\n\n![o](out.png)'
+    assert [(r.kind, r.raw) for r in extract(body)[0]] == [
+        ("image", "frame.html"),
+        ("image", "out.png"),
+    ]

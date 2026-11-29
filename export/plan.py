@@ -101,16 +101,32 @@ class Ref:
     raw: str
 
 
-class _HtmlRefs(HTMLParser):
-    """The `src` (an image) and `href` (a link) attributes of the tags of a
-    raw HTML fragment, parsed as a browser does: quoted values, comments and
-    script or style text are not tags."""
+# Elements whose content a browser reads as text, never as tags.
+_RAW_TEXT = (
+    "script",
+    "style",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "textarea",
+    "title",
+)
 
-    def __init__(self) -> None:
+
+class _TagScan(HTMLParser):
+    """One pass over a piece of raw HTML: the `src`/`href` of its tags, up to
+    the first element whose content is raw text (where the scan stops)."""
+
+    def __init__(self, text: str) -> None:
         super().__init__(convert_charrefs=True)
+        self._line_starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
         self.refs: list[Ref] = []
+        self.raw_open: tuple[str, int] | None = None  # (element, offset after its tag)
 
     def handle_starttag(self, tag, attrs) -> None:
+        if self.raw_open is not None:
+            return
         for name, value in attrs:
             if value is None:
                 continue
@@ -118,16 +134,59 @@ class _HtmlRefs(HTMLParser):
                 self.refs.append(Ref("image", value))
             elif name == "href":
                 self.refs.append(Ref("link", value))
+        if tag in _RAW_TEXT:
+            line, col = self.getpos()
+            start = self._line_starts[line - 1] + col
+            self.raw_open = (tag, start + len(self.get_starttag_text() or ""))
 
     def handle_startendtag(self, tag, attrs) -> None:
+        # `<script/>` still opens a script in HTML: the slash is ignored.
         self.handle_starttag(tag, attrs)
 
 
-def _html_refs(source: str) -> list[Ref]:
-    parser = _HtmlRefs()
-    parser.feed(source)
-    parser.close()
-    return parser.refs
+class _HtmlRefs:
+    """The `src` (an image) and `href` (a link) attributes of the raw HTML of
+    one document, read as a browser does: quoted values, comments and the
+    text of script, style, textarea... are not tags.
+
+    The raw text state carries from one raw HTML token to the next, because
+    markdown-it splits inline HTML into separate tags: `<script>` and an
+    `<img>` written in its text arrive as two tokens, and the markdown in
+    between renders inside that text too (`in_raw_text`)."""
+
+    def __init__(self) -> None:
+        self.raw: str | None = None
+
+    @property
+    def in_raw_text(self) -> bool:
+        return self.raw is not None
+
+    def take(self, content: str) -> list[Ref]:
+        refs: list[Ref] = []
+        pos = 0
+        while pos < len(content):
+            if self.raw is not None:
+                # Raw text ends at `</name` followed by a space, `/` or `>`.
+                end = re.compile(rf"</{self.raw}(?=[\s/>])", re.IGNORECASE).search(
+                    content, pos
+                )
+                if end is None:
+                    return refs
+                close = content.find(">", end.end())
+                if close == -1:
+                    return refs
+                self.raw = None
+                pos = close + 1
+                continue
+            scan = _TagScan(content[pos:])
+            scan.feed(content[pos:])
+            scan.close()
+            refs.extend(scan.refs)
+            if scan.raw_open is None:
+                break
+            self.raw = scan.raw_open[0]
+            pos += scan.raw_open[1]
+        return refs
 
 
 def extract(body: str) -> tuple[list[Ref], bool]:
@@ -136,12 +195,14 @@ def extract(body: str) -> tuple[list[Ref], bool]:
     refs: list[Ref] = []
     mermaid = False
 
-    def html_refs(source: str) -> None:
-        refs.extend(_html_refs(source))
+    html_parser = _HtmlRefs()
 
     def walk(tokens) -> None:
         nonlocal mermaid
         for token in tokens:
+            if token.type in ("link_open", "image") and html_parser.in_raw_text:
+                # Rendered inside a script, a style, a comment...: text.
+                continue
             if token.type == "link_open":
                 refs.append(Ref("link", str(token.attrs.get("href", ""))))
             elif token.type == "image":
@@ -150,7 +211,7 @@ def extract(body: str) -> tuple[list[Ref], bool]:
                 # plain `alt` attribute: nothing in it is a link or an image.
                 continue
             elif token.type in ("html_inline", "html_block"):
-                html_refs(token.content)
+                refs.extend(html_parser.take(token.content))
             elif token.type == "fence":
                 if (token.info.strip().split() or [""])[0] == "mermaid":
                     mermaid = True
