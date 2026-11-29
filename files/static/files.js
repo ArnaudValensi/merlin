@@ -9,8 +9,8 @@
     let startupCwd = '/';
     let mdRawMode = false;     // true = show raw text for markdown/mermaid files
     let currentFileInfo = null; // current file info for toggle re-render
-    let mermaidLoading = null;  // promise for lazy-loading mermaid.js
     let uploading = false;      // true while upload in progress
+    const MERMAID_URL = '/static/vendor/mermaid.min.js';
 
     // Selection mode state
     let selectionMode = false;
@@ -270,19 +270,6 @@
                 else if (e.key === 'ArrowRight') { navigateSibling(1); e.preventDefault(); }
             }
         });
-
-        // Configure marked.js
-        if (typeof marked !== 'undefined') {
-            marked.setOptions({ gfm: true, breaks: false });
-            const renderer = new marked.Renderer();
-            renderer.heading = function({ tokens, depth }) {
-                const text = this.parser.parseInline(tokens);
-                const raw = tokens.map(t => t.raw || t.text || '').join('');
-                const id = raw.toLowerCase().replace(/[^\w\s-]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-                return '<h' + depth + ' id="' + id + '">' + text + '</h' + depth + '>\n';
-            };
-            marked.use({ renderer });
-        }
 
         window.addEventListener('popstate', routeFromUrl);
         routeFromUrl();
@@ -1327,7 +1314,7 @@
     // ---------------------------------------------------------------------------
 
     async function renderMarkdownFile(info) {
-        if (typeof marked === 'undefined') {
+        if (!window.MerlinMarkdown || !MerlinMarkdown.available()) {
             wrapToggle.style.display = '';
             await renderTextFile(info);
             return;
@@ -1343,59 +1330,7 @@
             return;
         }
 
-        let html = marked.parse(data.content);
-
-        const fileDir = getFileDir(info.path);
-        html = resolveImages(html, fileDir);
-        html = resolveLinks(html, fileDir);
-
-        const container = document.createElement('div');
-        container.className = 'markdown-body';
-        container.innerHTML = html;
-
-        const mermaidBlocks = container.querySelectorAll('pre code.language-mermaid');
-        for (const block of mermaidBlocks) {
-            const code = block.textContent;
-            const pre = block.closest('pre');
-            await renderMermaidBlock(pre, code);
-        }
-
-        const mmdImgs = container.querySelectorAll('img[src*=".mmd"]');
-        for (const img of mmdImgs) {
-            const src = img.getAttribute('src');
-            const match = src.match(/[?&]path=([^&]+)/);
-            if (!match) continue;
-            const mmdPath = decodeURIComponent(match[1]);
-            const mmdData = await API.get('/api/files/content?path=' + encodeURIComponent(mmdPath));
-            if (mmdData && mmdData.content) {
-                await renderMermaidBlock(img, mmdData.content);
-            }
-        }
-
-        if (typeof hljs !== 'undefined') {
-            container.querySelectorAll('pre code').forEach(block => {
-                if (!block.classList.contains('language-mermaid')) {
-                    hljs.highlightElement(block);
-                }
-            });
-        }
-
-        container.querySelectorAll('a[data-internal]').forEach(link => {
-            link.addEventListener('click', (e) => {
-                const target = link.getAttribute('data-internal');
-                handleFileLinkClick(e, target);
-            });
-        });
-
-        container.querySelectorAll('a[href^="#"]').forEach(link => {
-            link.addEventListener('click', (e) => {
-                e.preventDefault();
-                const id = link.getAttribute('href').slice(1);
-                const el = container.querySelector('#' + CSS.escape(id));
-                if (el) el.scrollIntoView({ behavior: 'smooth' });
-            });
-        });
-
+        const container = await MerlinMarkdown.render(data.content, filesMarkdownHost(info.path));
         fileContent.appendChild(container);
 
         if (data.truncated) {
@@ -1405,6 +1340,31 @@
                 encodeURIComponent(info.path) + '">Download full file</a>';
             fileContent.appendChild(notice);
         }
+    }
+
+    // The Files host of the shared renderer: images through the raw API, links
+    // to the file browser with SPA navigation, .mmd images through the content API.
+    function filesMarkdownHost(filePath) {
+        const fileDir = MerlinMarkdown.dirname(filePath);
+        return {
+            mermaidUrl: MERMAID_URL,
+            resolveImage(src) {
+                const resolved = MerlinMarkdown.resolvePath(fileDir, src);
+                return {
+                    url: '/api/files/raw?path=' + encodeURIComponent(resolved),
+                    mmd: isMermaidFile(resolved) ? resolved : null,
+                };
+            },
+            resolveLink(href) {
+                const resolved = MerlinMarkdown.resolvePath(fileDir, href);
+                return { href: fileBrowserUrl(resolved), internal: resolved };
+            },
+            async mermaidSource(image) {
+                const mmdData = await API.get('/api/files/content?path=' + encodeURIComponent(image.mmd));
+                return mmdData && mmdData.content ? mmdData.content : null;
+            },
+            onInternalLink: handleFileLinkClick,
+        };
     }
 
     // ---------------------------------------------------------------------------
@@ -1426,122 +1386,17 @@
         placeholder.className = 'mermaid-view';
         fileContent.appendChild(placeholder);
 
-        await renderMermaidBlock(placeholder, data.content);
+        await MerlinMarkdown.renderMermaidBlock(placeholder, data.content, MERMAID_URL);
     }
 
-    function getFileDir(filePath) {
-        const idx = filePath.lastIndexOf('/');
-        return idx > 0 ? filePath.slice(0, idx) : '/';
-    }
-
-    function resolveImages(html, fileDir) {
-        return html.replace(
-            /(<img\s[^>]*?)src="(?!https?:\/\/|data:)([^"]+)"/g,
-            (match, prefix, src) => {
-                const resolved = resolvePath(fileDir, src);
-                return prefix + 'src="/api/files/raw?path=' + encodeURIComponent(resolved) + '"';
-            }
-        );
-    }
-
-    function resolveLinks(html, fileDir) {
-        return html.replace(
-            /(<a\s[^>]*?)href="([^"]+)"/g,
-            (match, prefix, href) => {
-                if (href.startsWith('#')) return match;
-                if (/^https?:\/\//.test(href) || href.startsWith('mailto:')) {
-                    return prefix + 'href="' + href + '" target="_blank" rel="noopener"';
-                }
-                const resolved = resolvePath(fileDir, href);
-                const urlPath = fileBrowserUrl(resolved);
-                return prefix + 'href="' + urlPath + '" data-internal="' + esc(resolved) + '"';
-            }
-        );
-    }
-
-    function resolvePath(dir, relative) {
-        if (relative.startsWith('/')) return relative;
-        if (relative.startsWith('./')) relative = relative.slice(2);
-        const parts = dir.split('/').filter(Boolean);
-        const relParts = relative.split('/');
-        for (const part of relParts) {
-            if (part === '..') parts.pop();
-            else if (part && part !== '.') parts.push(part);
-        }
-        return '/' + parts.join('/');
-    }
-
+    // Without the shared renderer (a failed script load) a markdown or .mmd
+    // file falls back to the text view.
     function isMarkdown(name) {
-        const lower = name.toLowerCase();
-        return lower.endsWith('.md') || lower.endsWith('.markdown');
+        return !!window.MerlinMarkdown && MerlinMarkdown.isMarkdown(name);
     }
 
     function isMermaidFile(name) {
-        return name.toLowerCase().endsWith('.mmd');
-    }
-
-    // ---------------------------------------------------------------------------
-    // Mermaid lazy loading
-    // ---------------------------------------------------------------------------
-
-    function loadMermaid() {
-        if (typeof mermaid !== 'undefined') return Promise.resolve();
-        if (mermaidLoading) return mermaidLoading;
-
-        mermaidLoading = new Promise((resolve, reject) => {
-            const script = document.createElement('script');
-            script.src = '/static/vendor/mermaid.min.js';
-            script.onload = () => {
-                mermaid.initialize({
-                    startOnLoad: false,
-                    theme: 'dark',
-                    themeVariables: {
-                        darkMode: true,
-                        background: '#1a1d27',
-                        primaryColor: '#2a2e3d',
-                        primaryTextColor: '#e4e6ed',
-                        primaryBorderColor: '#2e3347',
-                        lineColor: '#8b8fa3',
-                        secondaryColor: '#222633',
-                        tertiaryColor: '#2a2e3d',
-                    },
-                    fontFamily: "'Geist Mono', monospace",
-                });
-                resolve();
-            };
-            script.onerror = () => {
-                mermaidLoading = null;
-                reject(new Error('Failed to load mermaid.js'));
-            };
-            document.head.appendChild(script);
-        });
-        return mermaidLoading;
-    }
-
-    let mermaidIdCounter = 0;
-
-    async function renderMermaidBlock(placeholder, code) {
-        const extraClass = placeholder.className || '';
-        try {
-            await loadMermaid();
-            const id = 'mermaid-' + (++mermaidIdCounter);
-            const { svg } = await mermaid.render(id, code);
-            const wrapper = document.createElement('div');
-            wrapper.className = ('mermaid-diagram ' + extraClass).trim();
-            wrapper.innerHTML = svg;
-            placeholder.replaceWith(wrapper);
-        } catch (err) {
-            const pre = document.createElement('pre');
-            pre.className = ('mermaid-error ' + extraClass).trim();
-            const errMsg = document.createElement('div');
-            errMsg.className = 'mermaid-error-msg';
-            errMsg.textContent = 'Mermaid rendering failed';
-            pre.appendChild(errMsg);
-            const codeEl = document.createElement('code');
-            codeEl.textContent = code;
-            pre.appendChild(codeEl);
-            placeholder.replaceWith(pre);
-        }
+        return !!window.MerlinMarkdown && MerlinMarkdown.isMermaidFile(name);
     }
 
     // ---------------------------------------------------------------------------

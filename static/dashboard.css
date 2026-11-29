@@ -1,24 +1,4 @@
-/* Merlin Dashboard — Dark theme */
-:root {
-    --bg-primary: #0f1117;
-    --bg-secondary: #1a1d27;
-    --bg-card: #222633;
-    --bg-hover: #2a2e3d;
-    --border: #2e3347;
-    --text-primary: #e4e6ed;
-    --text-secondary: #8b8fa3;
-    --text-muted: #5c6078;
-    --accent-blue: #4a9eff;
-    --accent-green: #4ade80;
-    --accent-red: #f87171;
-    --accent-orange: #fb923c;
-    --accent-yellow: #fbbf24;
-    --accent-purple: #a78bfa;
-    --sidebar-width: 200px;
-    --sidebar-collapsed-width: 52px;
-    --header-height: 0px;
-}
-
+/* Merlin Dashboard: dark theme. The colour tokens live in theme.css. */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 /* Respect declared font sizes on mobile. Without this, Safari/Chrome "font

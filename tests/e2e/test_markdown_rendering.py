@@ -125,6 +125,11 @@ def test_files(tmp_path_factory):
     """)
     )
 
+    # Markdown with a mermaid block mermaid cannot parse
+    (root / "bad-mermaid.md").write_text(
+        "# Bad Mermaid\n\n```mermaid\nthis is not mermaid ((\n```\n\nAfter.\n"
+    )
+
     # Markdown with embedded .mmd file (image syntax)
     (root / "with-mmd-embed.md").write_text(
         textwrap.dedent("""\
@@ -622,6 +627,24 @@ class TestMermaidCodeBlocks:
         # The pre>code.language-mermaid should be replaced
         raw_block = page.query_selector("pre code.language-mermaid")
         assert raw_block is None, "Raw mermaid code block should be replaced by SVG"
+
+        page.close()
+
+    def test_broken_mermaid_shows_only_the_error_block(
+        self, browser_context, test_files
+    ):
+        """A block mermaid cannot parse shows the error block with its source,
+        and leaves nothing of mermaid's own error diagram in the page."""
+        ctx, url = browser_context
+        page = ctx.new_page()
+        page.goto(f"{url}/files{test_files}/bad-mermaid.md")
+        page.wait_for_selector(".markdown-body .mermaid-error")
+
+        error = page.query_selector(".mermaid-error")
+        assert "Mermaid rendering failed" in error.text_content()
+        assert "this is not mermaid" in error.text_content()
+        assert page.query_selector("[id^='dmermaid-']") is None
+        assert "Syntax error in text" not in page.inner_text("body")
 
         page.close()
 

@@ -22,6 +22,7 @@ merlin/
 │   ├── base.html              # Shared layout: dynamic sidebar, nav, CDN scripts
 │   └── login.html             # Password login page
 ├── static/
+│   ├── theme.css              # The colour tokens (`:root`), linked before dashboard.css
 │   ├── dashboard.css          # Dark theme, responsive
 │   ├── dashboard.js           # Shared JS: API, auto-refresh, formatting
 │   ├── favicon.svg            # The hat, served recolored by /static/favicon.svg
@@ -65,7 +66,7 @@ Start command: `uv run main.py` (or `merlin restart` / `uv run cli.py restart` t
 
 ### Theme
 
-Dark theme using CSS custom properties in `:root`:
+Dark theme using CSS custom properties in `:root`, defined once in `static/theme.css`. Every page links it just before `dashboard.css` (`templates/base.html`, so every page that extends it, `app/templates/player.html`, and the login page), and `merlin export md` copies it into an exported site:
 
 ```css
 --bg-primary: #0f1117      /* page background */
@@ -432,8 +433,12 @@ files/
 │   └── files.html         # SPA: 2 views (directory listing, file viewer)
 └── static/
     ├── files.css          # Directory entries, breadcrumbs, image preview, binary info, mobile
-    └── files.js           # IIFE: routing, browse, text/image/binary rendering
+    ├── files.js           # IIFE: routing, browse, text/image/binary rendering, the markdown host
+    ├── markdown-render.js # Shared markdown renderer (window.MerlinMarkdown), also used by exported pages
+    └── markdown-render.css # .markdown-body and mermaid rules, mobile included
 ```
+
+**Markdown:** one renderer for the Files page and the pages `merlin export md` writes. `MerlinMarkdown.render(markdown, host)` holds the marked configuration (GFM, heading ids), parses in an inert document, resolves every image and link through the host, renders mermaid fences and `.mmd` images (mermaid lazy-loaded, dark theme), highlights code with hljs, wires in-page anchors, and returns the `.markdown-body` element. The Files host (`filesMarkdownHost` in `files.js`) points images at `/api/files/raw`, links at the file browser with `data-internal` and SPA navigation, and reads `.mmd` images through `/api/files/content`. `files.css` holds no `.markdown-body` rule: they all live in `markdown-render.css`.
 
 **Pages:** `/files` (root `/`), `/files/{path}` (deep link to any filesystem path)
 

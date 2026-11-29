@@ -348,7 +348,7 @@ class TestPageShell:
         assert css.count("var(--env-color") == 2
         block = css[css.index(".sidebar-logo {") : css.index(".sidebar-logo svg")]
         assert block.count("var(--env-color") == 2
-        assert "--accent-green: #4ade80" in css
+        assert "--accent-green: #4ade80" in (ROOT / "static/theme.css").read_text()
 
     def test_link_and_mark_come_from_one_resolution(self, client, monkeypatch):
         # The favicon link and the sidebar mark are derived from a single
