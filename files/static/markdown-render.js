@@ -420,6 +420,12 @@ const MerlinMarkdown = (() => {
             return candidates(container).filter(el => isViewable(describe(el)));
         }
 
+        // On screen: in the page and not hidden (the Files page hides its file
+        // view when it shows a directory, the document stays in the DOM).
+        function shown(el) {
+            return el.isConnected && el.getClientRects().length > 0;
+        }
+
         function isDiagram(el) {
             return el.classList.contains('mermaid-diagram');
         }
@@ -595,8 +601,10 @@ const MerlinMarkdown = (() => {
                 const url = item.currentSrc || item.src;
                 shown.setAttribute('src', url);
                 shown.setAttribute('alt', item.getAttribute('alt') || '');
-                ui.original.hidden = false;
-                ui.original.href = url;
+                // A browser refuses to open a data: URL in a tab: no link then.
+                const openable = !/^data:/i.test(url);
+                ui.original.hidden = !openable;
+                if (openable) ui.original.href = url; else ui.original.removeAttribute('href');
             }
             shown.classList.add('md-viewer-item');
             ui.stage.appendChild(shown);
@@ -633,13 +641,28 @@ const MerlinMarkdown = (() => {
 
         // Capture phase on window: these keys never reach a host's own handler
         // (the Files page's Escape to the parent, its arrows to the sibling).
+        // Every Escape and arrow is stopped, whatever its modifiers (the Files
+        // handler acts on Shift+Arrow); only the plain arrow moves and only the
+        // plain keys are prevented, so Alt+Left stays the browser's back. The
+        // listener outlives a close until the popstate of the viewer's own
+        // history.back() has landed: a second Escape in between must not reach
+        // the host either.
         function onKeydown(e) {
-            if (!session) return;
+            const arrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+            if (!session) {
+                if (book.awaitingBack !== null && (arrow || e.key === 'Escape')) {
+                    e.stopPropagation();
+                    if (!modified(e)) e.preventDefault();
+                }
+                return;
+            }
             if (e.key === 'Escape') {
                 e.preventDefault(); e.stopPropagation();
                 close('ui');
-            } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !modified(e)) {
-                e.preventDefault(); e.stopPropagation();
+            } else if (arrow) {
+                e.stopPropagation();
+                if (modified(e)) return;
+                e.preventDefault();
                 move(e.key === 'ArrowLeft' ? -1 : 1);
             } else if (e.key === 'Tab') {
                 e.preventDefault(); e.stopPropagation();
@@ -697,7 +720,7 @@ const MerlinMarkdown = (() => {
                 history.pushState({ [HISTORY_KEY]: true }, '', window.location.href);
                 pushed = true;
             } catch (_e) { /* a page that cannot push keeps no entry */ }
-            bookOpened(book, window.location.href, () => container.isConnected, pushed);
+            bookOpened(book, window.location.href, () => shown(container), pushed);
 
             ui.close.addEventListener('click', () => close('ui'));
             ui.prev.addEventListener('click', () => move(-1));
@@ -719,12 +742,14 @@ const MerlinMarkdown = (() => {
             show(index);
             ui.close.focus({ preventScroll: true });
 
-            // The document leaving the page (a host navigation) closes the
-            // viewer without touching history.
+            // The document leaving the screen (a host navigation: removed, or
+            // its view hidden) closes the viewer without touching history.
             s.observer = new MutationObserver(() => {
-                if (session === s && !container.isConnected) close('away');
+                if (session === s && !shown(container)) close('away');
             });
-            s.observer.observe(document.body, { childList: true, subtree: true });
+            s.observer.observe(document.body, {
+                childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'],
+            });
             return true;
         }
 
@@ -735,17 +760,29 @@ const MerlinMarkdown = (() => {
             if (!s) return;
             session = null;
             s.observer.disconnect();
-            window.removeEventListener('keydown', onKeydown, true);
             window.removeEventListener('resize', onResize);
             s.ui.overlay.remove();
             document.documentElement.classList.remove('md-viewer-lock');
-            window.scrollTo(s.scrollX, s.scrollY);
-            if (how === 'ui') {
-                if (bookClosedByUi(book, history.state)) history.back();
-            } else if (how === 'away') {
+            if (how === 'away') {
+                // The host shows something else now: its scroll is its own.
                 bookClosedAway(book);
+                window.removeEventListener('keydown', onKeydown, true);
+                return;
             }
-            if (how !== 'away' && s.opener.isConnected) s.opener.focus({ preventScroll: true });
+            window.scrollTo(s.scrollX, s.scrollY);
+            if (how === 'ui' && bookClosedByUi(book, history.state)) {
+                history.back();
+                // Should the traversal never land, the keys go back to the host.
+                setTimeout(() => {
+                    if (!session && book.awaitingBack !== null) {
+                        book.awaitingBack = null;
+                        window.removeEventListener('keydown', onKeydown, true);
+                    }
+                }, 2000);
+            } else {
+                window.removeEventListener('keydown', onKeydown, true);
+            }
+            if (s.opener.isConnected) s.opener.focus({ preventScroll: true });
         }
 
         // True for every popstate the viewer caused or answered: the host's
@@ -755,6 +792,7 @@ const MerlinMarkdown = (() => {
             if (event && answered.has(event)) return answered.get(event);
             const verdict = bookPopstate(book, event ? event.state : null, window.location.href);
             if (verdict.close && session) close('popstate');
+            if (!session && book.awaitingBack === null) window.removeEventListener('keydown', onKeydown, true);
             if (event) answered.set(event, verdict.consume);
             return verdict.consume;
         }

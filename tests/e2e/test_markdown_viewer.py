@@ -19,6 +19,7 @@ Export: the viewer opens and moves, Open original points to the exported
 image, and no request leaves the site.
 """
 
+import base64
 import functools
 import http.server
 import subprocess
@@ -89,6 +90,8 @@ READY = (
 )
 
 COUNTER = ".md-viewer-counter"
+# Two animation frames: a wheel or a style change has landed.
+FRAMES = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
 OVERLAY = ".md-viewer"
 
 
@@ -105,6 +108,20 @@ def docs(tmp_path_factory):
     (root / "img/linked.svg").write_text(_svg(200, 100, "linked"))
     (root / "img/icon.svg").write_text(_svg(16, 16, ""))
     (root / "flow.mmd").write_text("graph TD\n    X[Start] --> Y[End]\n")
+    # A diagram export sized only by its viewBox (no width, no height): both
+    # engines give it 300x150 natural pixels, it opens. Alone in its
+    # document: no counter, no arrows.
+    (root / "img/viewbox.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400">'
+        '<rect width="800" height="400" fill="#345"/></svg>'
+    )
+    (root / "single.md").write_text("# Single\n\n![wide](img/viewbox.svg)\n")
+    # A data: image opens, with no Open original (a browser will not open a
+    # data: URL in a tab).
+    data = base64.b64encode(_svg(200, 100, "data").encode()).decode()
+    (root / "data.md").write_text(
+        f"# Data\n\n![inline](data:image/svg+xml;base64,{data})\n"
+    )
     return root
 
 
@@ -117,11 +134,11 @@ def browser(request):
         b.close()
 
 
-def open_files(browser, server, docs, **ctx):
+def open_files(browser, server, docs, name="viewer.md", ready=READY, **ctx):
     context = browser.new_context(**{"viewport": {"width": 1200, "height": 800}, **ctx})
     page = context.new_page()
-    page.goto(f"{server}/files{docs / 'viewer.md'}")
-    page.wait_for_function(READY, timeout=20000)
+    page.goto(f"{server}/files{docs / name}")
+    page.wait_for_function(ready, timeout=20000)
     # The rendered document, to tell a re-render from the same view.
     page.evaluate("window.__doc = document.querySelector('.markdown-body')")
     return page
@@ -179,6 +196,12 @@ def test_click_opens_the_item_and_the_arrows_stop_at_the_ends(browser, server, d
     assert page.locator(".md-viewer-next").is_disabled()
     # At the end the arrow does nothing, and never opens the sibling file.
     page.keyboard.press("ArrowRight")
+    assert counter(page) == "5 / 5"
+    # A click on the disabled arrow is swallowed: it does not close.
+    box = page.locator(".md-viewer-next").bounding_box()
+    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.evaluate(FRAMES)
+    assert page.locator(OVERLAY).count() == 1
     assert counter(page) == "5 / 5"
     page.keyboard.press("ArrowLeft")
     assert counter(page) == "4 / 5"
@@ -303,9 +326,14 @@ def test_the_scroll_holds_and_the_page_behind_does_not_move(browser, server, doc
     page.click(img("third"))
     page.wait_for_selector(OVERLAY)
     assert counter(page) == "4 / 5"
+    # Locked while open: the page behind does not scroll under the wheel.
+    assert (
+        page.evaluate("getComputedStyle(document.documentElement).overflow") == "hidden"
+    )
     page.mouse.move(600, 400)
     page.mouse.wheel(0, 600)
-    page.wait_for_function(f"window.scrollY === {before}")
+    page.evaluate(FRAMES)
+    assert page.evaluate("window.scrollY") == before
     page.keyboard.press("Escape")
     closed(page)
     page.wait_for_function("history.state === null")
@@ -356,6 +384,123 @@ def test_a_backdrop_click_closes_and_a_click_on_the_item_does_not(
     page.context.close()
 
 
+def test_modified_arrows_never_reach_the_files_page(browser, server, docs):
+    page = open_files(browser, server, docs)
+    url = page.url
+    page.click(img("second"))
+    page.wait_for_selector(OVERLAY)
+    for key in ("Shift+ArrowLeft", "Shift+ArrowRight", "Control+ArrowRight"):
+        page.keyboard.press(key)
+        page.evaluate(FRAMES)
+        assert page.locator(OVERLAY).count() == 1, key
+        assert counter(page) == "2 / 5", key
+        assert page.url == url and same_document(page), key
+    page.keyboard.press("Escape")
+    closed(page)
+    page.context.close()
+
+
+def test_navigating_away_closes_without_a_trace(browser, server, docs):
+    page = open_files(browser, server, docs)
+    page.locator(img("third")).scroll_into_view_if_needed()
+    # To the directory: the Files page hides its file view, the document
+    # stays in the DOM.
+    page.click(img("third"))
+    page.wait_for_selector(OVERLAY)
+    length = page.evaluate("history.length")
+    page.evaluate("document.getElementById('file-back-btn').click()")
+    closed(page)
+    page.wait_for_function(f"location.pathname === {repr('/files' + str(docs))}")
+    assert page.locator("#dir-view").is_visible()
+    assert page.evaluate("history.length") == length + 1
+    page.context.close()
+
+    # To the previous file (viewer.md sorts last): the document is replaced.
+    page = open_files(browser, server, docs)
+    page.click(img("first"))
+    page.wait_for_selector(OVERLAY)
+    length = page.evaluate("history.length")
+    page.evaluate("document.getElementById('file-prev-btn').click()")
+    closed(page)
+    page.wait_for_function("!location.pathname.endsWith('/viewer.md')")
+    assert not same_document(page)
+    assert page.evaluate("history.length") == length + 1
+    page.context.close()
+
+
+def test_a_stale_entry_behind_a_directory_routes_again(browser, server, docs):
+    page = open_files(browser, server, docs)
+    url = page.url
+    page.click(img("first"))
+    page.wait_for_selector(OVERLAY)
+    page.go_back()
+    closed(page)
+    page.go_forward()
+    page.wait_for_function("history.state && history.state.merlinImageViewer")
+    # From the stale entry, Escape is the Files page's: the parent directory.
+    page.keyboard.press("Escape")
+    page.wait_for_function(f"location.pathname === {repr('/files' + str(docs))}")
+    assert page.locator("#dir-view").is_visible()
+    # Back onto the stale entry: the document is rendered again, the view and
+    # the URL agree.
+    page.go_back()
+    page.wait_for_function("history.state && history.state.merlinImageViewer")
+    page.wait_for_selector("#file-view .markdown-body", state="visible")
+    assert page.url == url
+    assert page.locator("#dir-view").is_hidden()
+    page.go_back()
+    page.wait_for_function("history.state === null")
+    page.wait_for_selector("#file-view .markdown-body", state="visible")
+    assert page.url == url
+    assert page.locator("#dir-view").is_hidden()
+    page.context.close()
+
+
+def test_a_single_viewbox_svg_opens_alone(browser, server, docs):
+    page = open_files(
+        browser,
+        server,
+        docs,
+        name="single.md",
+        ready="Array.from(document.querySelectorAll('.markdown-body img')).every(i => i.complete)"
+        " && document.querySelectorAll('.markdown-body img').length === 1",
+    )
+    assert (
+        page.evaluate("document.querySelector('.markdown-body img').naturalWidth") > 0
+    )
+    page.click(img("wide"))
+    page.wait_for_selector(OVERLAY)
+    assert page.locator(".md-viewer-caption").text_content() == "wide"
+    assert page.locator(COUNTER).is_hidden()
+    assert page.locator(".md-viewer-prev").is_hidden()
+    assert page.locator(".md-viewer-next").is_hidden()
+    assert page.locator(".md-viewer-original").is_visible()
+    page.keyboard.press("Escape")
+    closed(page)
+    page.context.close()
+
+
+def test_a_data_image_opens_without_open_original(browser, server, docs):
+    page = open_files(
+        browser,
+        server,
+        docs,
+        name="data.md",
+        ready="document.querySelector('.markdown-body img')"
+        " && document.querySelector('.markdown-body img').complete",
+    )
+    page.click(img("inline"))
+    page.wait_for_selector(OVERLAY)
+    assert page.get_attribute(".md-viewer-stage img", "src").startswith(
+        "data:image/svg+xml"
+    )
+    assert page.locator(".md-viewer-original").is_hidden()
+    assert page.get_attribute(".md-viewer-original", "href") is None
+    page.keyboard.press("Escape")
+    closed(page)
+    page.context.close()
+
+
 def _swipe(page, start, end):
     cdp = page.context.new_cdp_session(page)
     cdp.send(
@@ -396,6 +541,12 @@ def test_a_swipe_moves_and_a_backdrop_tap_closes_on_a_phone(browser, server, doc
     )
     # Too much vertical drift is not a swipe.
     _swipe(page, (300, 300), (120, 500))
+    assert counter(page) == "1 / 5"
+    # A tap on the disabled previous arrow is swallowed.
+    prev = page.locator(".md-viewer-prev").bounding_box()
+    page.touchscreen.tap(prev["x"] + prev["width"] / 2, prev["y"] + prev["height"] / 2)
+    page.evaluate(FRAMES)
+    assert page.locator(OVERLAY).count() == 1
     assert counter(page) == "1 / 5"
     # A tap on the item does nothing, one below it closes.
     item = page.locator(".md-viewer-stage img").bounding_box()

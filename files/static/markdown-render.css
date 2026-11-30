@@ -277,7 +277,10 @@ html.md-viewer-lock body {
 .md-viewer-btn:disabled {
     opacity: 0.4;
     cursor: default;
-    pointer-events: none;
+}
+.md-viewer-btn:disabled:hover {
+    background: var(--bg-card);
+    color: var(--text-secondary);
 }
 .md-viewer-original {
     width: auto;
