@@ -451,12 +451,32 @@ const MerlinMarkdown = (() => {
         }
 
         // An image found tiny or broken once it loaded loses its button role:
-        // the same in both hosts, since both load the same image.
+        // the same in both hosts, since both load the same image. The check
+        // runs again on load and on error, whatever the image looked like at
+        // render time: Safari on iOS reports an image parsed in another
+        // document and just adopted as complete with no width before its load
+        // has even started, and an image dropped then would stay closed for
+        // good once its load lands.
         function watchImage(img) {
-            const check = () => { if (!isViewable(describe(img))) unmark(img); };
-            if (img.complete) { check(); return; }
-            img.addEventListener('load', check, { once: true });
-            img.addEventListener('error', check, { once: true });
+            const check = () => { if (isViewable(describe(img))) mark(img); else unmark(img); };
+            check();
+            if (img.complete && img.naturalWidth) return;
+            img.addEventListener('load', check);
+            img.addEventListener('error', check);
+        }
+
+        // The item a click lands on: a marked one, or an image or a diagram
+        // the render-time marks missed, judged on the live DOM.
+        function clickedItem(container, target) {
+            if (!target.closest) return null;
+            const marked = target.closest('.md-viewable');
+            if (marked) return container.contains(marked) ? marked : null;
+            const el = target.closest('img, .mermaid-diagram');
+            if (!el || !container.contains(el)) return null;
+            if (el.parentElement && el.parentElement.closest('.mermaid-diagram')) return null;
+            if (!isViewable(describe(el))) return null;
+            mark(el);
+            return el;
         }
 
         function modified(e) {
@@ -474,8 +494,8 @@ const MerlinMarkdown = (() => {
             });
             container.addEventListener('click', (e) => {
                 if (e.defaultPrevented || e.button !== 0 || modified(e)) return;
-                const item = e.target.closest && e.target.closest('.md-viewable');
-                if (!item || !container.contains(item)) return;
+                const item = clickedItem(container, e.target);
+                if (!item) return;
                 // A link drawn inside a diagram keeps its click.
                 if (e.target.closest('a[href]')) return;
                 if (!isViewable(describe(item))) return;
@@ -816,6 +836,8 @@ const MerlinMarkdown = (() => {
             open,
             sequence,
             stepIndex,
+            watchImage,
+            clickedItem,
             wire,
         };
     })();

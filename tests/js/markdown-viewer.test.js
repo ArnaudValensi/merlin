@@ -153,3 +153,62 @@ test('an unrelated popstate with no viewer is never consumed', () => {
     assert.deepEqual(V.bookPopstate(book, null, HREF), { consume: false, close: false });
     assert.deepEqual(V.bookPopstate(book, { other: 1 }, HREF), { consume: false, close: false });
 });
+
+// A stand-in <img> for watchImage and clickedItem: enough DOM for describe().
+function fakeImg({ complete, naturalWidth, naturalHeight = naturalWidth, inLink = false }) {
+    const classes = new Set();
+    const attrs = { src: 'photo.jpg', alt: 'A photo' };
+    const listeners = {};
+    const img = {
+        localName: 'img', complete, naturalWidth, naturalHeight, parentElement: null,
+        classList: {
+            add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c),
+        },
+        getAttribute: k => (k in attrs ? attrs[k] : null),
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        removeAttribute: k => { delete attrs[k]; },
+        addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+        fire(type) { (listeners[type] || []).forEach(fn => fn()); },
+        closest(sel) {
+            if (sel === 'a[href]') return inLink ? {} : null;
+            if (sel === '.md-viewable') return classes.has('md-viewable') ? img : null;
+            if (sel === 'img, .mermaid-diagram') return img;
+            return null;
+        },
+    };
+    return img;
+}
+const inside = { contains: () => true };
+
+test('an image reported complete with no width before its load starts opens once it loads (iOS Safari)', () => {
+    const img = fakeImg({ complete: true, naturalWidth: 0 });
+    V.watchImage(img);
+    assert.equal(img.classList.contains('md-viewable'), false);
+    img.complete = true; img.naturalWidth = 1600; img.naturalHeight = 1200;
+    img.fire('load');
+    assert.equal(img.classList.contains('md-viewable'), true);
+    assert.equal(img.getAttribute('role'), 'button');
+});
+
+test('an image that loads tiny or fails loses its button role', () => {
+    const icon = fakeImg({ complete: false, naturalWidth: 0 });
+    V.watchImage(icon);
+    assert.equal(icon.classList.contains('md-viewable'), true);
+    icon.complete = true; icon.naturalWidth = 16;
+    icon.fire('load');
+    assert.equal(icon.classList.contains('md-viewable'), false);
+    const broken = fakeImg({ complete: false, naturalWidth: 0 });
+    V.watchImage(broken);
+    broken.complete = true;
+    broken.fire('error');
+    assert.equal(broken.getAttribute('role'), null);
+});
+
+test('a click on a loaded image the render-time marks missed still opens it', () => {
+    const img = fakeImg({ complete: true, naturalWidth: 1600 });
+    assert.equal(V.clickedItem(inside, img), img);
+    assert.equal(img.classList.contains('md-viewable'), true);
+    assert.equal(V.clickedItem(inside, fakeImg({ complete: true, naturalWidth: 0 })), null);
+    assert.equal(V.clickedItem(inside, fakeImg({ complete: true, naturalWidth: 1600, inLink: true })), null);
+    assert.equal(V.clickedItem({ contains: () => false }, img), null);
+});

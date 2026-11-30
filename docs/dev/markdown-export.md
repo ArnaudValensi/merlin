@@ -136,8 +136,12 @@ export's asset list did not change.
 - **What opens.** At render time every image with a `src` not inside a
   link, and every `.mermaid-diagram`, gets `class="md-viewable"`,
   `tabindex="0"`, `role="button"` and an `aria-label`; an image that loads
-  under 48 px both ways or fails loses them again. The click decides on
-  the live DOM with the pure `isViewable(describe(el))`, and the sequence
+  under 48 px both ways or fails loses them again. The check runs again
+  on every `load` and `error`, not only once: Safari on iOS reports an
+  image just adopted from the parsing document as complete with no width
+  before its load starts, and judging it then would drop it for good. The
+  click decides on the live DOM with the pure `isViewable(describe(el))`,
+  an image or a diagram the marks missed included, and the sequence
   (every eligible item, document order) is computed at open. The export
   parity test sees these attributes in both hosts.
 - **Keys.** While open, one `keydown` listener on `window` in the
