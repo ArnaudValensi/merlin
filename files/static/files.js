@@ -271,7 +271,14 @@
             }
         });
 
-        window.addEventListener('popstate', routeFromUrl);
+        // The image viewer of a rendered markdown answers the popstates it
+        // causes (its own entry, the back gesture that closes it): those never
+        // re-render the document under the reader.
+        window.addEventListener('popstate', (event) => {
+            const viewer = window.MerlinMarkdown && MerlinMarkdown.viewer;
+            if (viewer && viewer.consumePopstate(event)) return;
+            routeFromUrl();
+        });
         routeFromUrl();
     });
 

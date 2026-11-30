@@ -314,8 +314,14 @@ def test_parity_with_the_files_page(browser, server, repo, static_url):
     ours = exported.evaluate(NORMALISED_BODY)
     theirs = files.evaluate(NORMALISED_BODY)
     assert "hljs" in ours and "<table>" in ours and 'type="checkbox"' in ours
-    assert "<blockquote>" in ours and '<img alt="diagram">' in ours
-    assert ours.count('class="mermaid-diagram"') == 3
+    # The image and the diagrams carry the viewer's button attributes, set at
+    # render time by the shared module: the same in both hosts.
+    assert "<blockquote>" in ours
+    assert (
+        '<img alt="diagram" class="md-viewable" tabindex="0" role="button"'
+        ' aria-label="Open image: diagram">'
+    ) in ours
+    assert ours.count('class="mermaid-diagram md-viewable"') == 3
     assert ours == theirs
     # The diagrams went through the export's guard whole: the same structure,
     # the same images (the C4 person icon is a data: image) and the same
