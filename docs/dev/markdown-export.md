@@ -126,6 +126,57 @@ The CSS is `markdown-render.css`; `files.css` and `export.css` hold no
 `.markdown-body` rule. The tokens are `static/theme.css`, linked before
 `dashboard.css` by every dashboard page and copied into every export.
 
+### The image viewer (`MerlinMarkdown.viewer`)
+
+`render()` wires a full-screen viewer on the container it returns, for
+both hosts, unless the host passes `viewer: false` (none does today). It
+lives in `markdown-render.js` and `markdown-render.css` only, so the
+export's asset list did not change.
+
+- **What opens.** At render time every image with a `src` not inside a
+  link, and every `.mermaid-diagram`, gets `class="md-viewable"`,
+  `tabindex="0"`, `role="button"` and an `aria-label`; an image that loads
+  under 48 px both ways or fails loses them again. The click decides on
+  the live DOM with the pure `isViewable(describe(el))`, and the sequence
+  (every eligible item, document order) is computed at open. The export
+  parity test sees these attributes in both hosts.
+- **Keys.** While open, one `keydown` listener on `window` in the
+  **capture** phase stops Escape and the arrows (whatever their
+  modifiers) and Tab, so a host's own handler never sees them: the Files
+  page's Escape to the parent and arrows to the sibling stay silent. The
+  planned PDF full screen uses the same seam. The listener outlives a
+  close until the popstate of the viewer's own `history.back()` lands.
+- **History.** Opening pushes `{merlinImageViewer: true}` at the same URL;
+  closing by the button, Escape or the backdrop calls `history.back()`.
+  `MerlinMarkdown.viewer.consumePopstate(event)` returns `true` for every
+  popstate the viewer caused or answered (its own back, the back gesture
+  that closed it, a forward onto a stale viewer entry and the back off it,
+  while that document is still shown). The module listens itself; the
+  Files page's `popstate` listener calls it first and returns on `true`,
+  so `routeFromUrl` never re-renders the document under the reader. The
+  verdict is memoised per event. The export has no router and needs
+  nothing.
+- **Away.** While open, a `MutationObserver` closes the viewer, history
+  untouched, when the document leaves the screen: removed, or hidden (the
+  Files page hides its file view to show a directory, the document stays
+  in the DOM). "Shown" is connected and with a client rect.
+- **The page behind** is locked (`html.md-viewer-lock`, overflow hidden)
+  and its scroll restored on close; focus goes to the close button and
+  back to the opener.
+- **No URL resolution.** An image is shown by a new
+  `document.createElement('img')` carrying the rendered image's
+  `currentSrc || src`, never through `new Image()`, which the export
+  guards: everything the viewer shows has passed the host already.
+- **A diagram is cloned, not imaged.** Its SVG is cloned into the overlay
+  and sized from its viewBox. As an `<img>`, an SVG cannot load the Geist
+  Mono font and the labels reflow and clip; the clone keeps mermaid's
+  id-scoped `<style>` working, since an id selector matches both nodes.
+  The clone goes on each move and on close.
+
+Tests: `tests/js/markdown-viewer.test.js` (eligibility, steps, the history
+bookkeeping), `tests/e2e/test_markdown_viewer.py` (Files page and an
+export, Chromium and Firefox, touch through CDP on Chromium).
+
 ## The guard (`export.js`)
 
 `resolveRef(ref, kind, ctx)` reads a reference as a URL parser does

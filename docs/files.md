@@ -47,6 +47,21 @@ rendering outside Merlin, `merlin export md` writes it as a static site
 with its images and, if you want, the documents it links: see
 [Export](export.md).
 
+In a rendered markdown document, click or tap an image or a Mermaid
+diagram to open it large, over the whole screen. The arrows at the sides,
+the Left and Right keys or a swipe go to the previous and next image or
+diagram of the document (they stop at the first and the last); the
+counter reads `3 / 7`. **Open original** opens the image alone in a new
+tab, where the browser's own zoom works (there is none for a diagram or
+an inline `data:` image). Escape, the close button, a click beside the
+image or the phone's back gesture closes it, and you are back where you
+were in the document: while the viewer is open, Escape and the arrows
+never go to the parent directory or the next file. An image inside a
+link follows its link instead, and small icons and images that failed to
+load do not open. A focused image or diagram opens with Enter or Space.
+Reloading the page while the viewer is open leaves one extra entry in
+the browser's history.
+
 ## Preview media and 3D models
 
 Images (`.png .jpg .jpeg .gif .svg .webp .bmp .ico`) preview inline with
@@ -142,6 +157,11 @@ repo.
 - The 3D viewer blocks page scrolling while you rotate the model and
   shrinks to fit the viewport.
 - Code blocks, images, and markdown go edge-to-edge.
+- In a markdown document, tap an image or a diagram to open it full
+  screen; swipe left or right to move between them, and close with the
+  back gesture or a tap beside the image. There is no pinch zoom in the
+  viewer: **Open original** shows the image alone, where the browser's
+  zoom works.
 
 ## Troubleshooting
 

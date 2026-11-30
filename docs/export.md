@@ -197,6 +197,14 @@ its alt text, and any other reference (raw HTML, a Mermaid `click`, a CSS
 `url()`) is removed. Reference links, links inside raw HTML and links
 written in ways the export's own reading missed are all caught there.
 
+A click or a tap on an image or a Mermaid diagram opens it full screen,
+with previous and next, exactly as on the Files page (see
+[Files](files.md#open-and-read-files)): the arrows, the keyboard or a
+swipe move, Escape, a click beside it or the back gesture closes it.
+**Open original** opens the exported image file itself. The viewer shows
+only images the page already displays, so it never reaches outside the
+site either.
+
 Two things the export leaves to you: an image written with an
 `http(s)://` URL is loaded from its server, as on the Files page, and raw
 HTML event handlers (`onclick`...) are kept as written: the documents are
