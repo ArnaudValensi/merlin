@@ -4,6 +4,18 @@ All notable user-facing changes to Merlin are documented in this file.
 
 ## Unreleased
 
+## v0.44.0 (2026-12-01)
+
+### Added
+- **Read a PDF full screen**: A button in the PDF zoom controls (or the f key) fills the screen with the page, keeps your zoom and reading position, and the same button, f or Escape brings the file browser back. On iPhone the viewer covers the screen.
+- **Full-screen image viewer in rendered markdown**: Tap an image or a diagram in a markdown document to open it full screen, with arrows to move between them.
+- **`merlin export md`**: Turns a markdown document, its images and, with `--follow`, the documents it links into a static site rendered like the Files page.
+
+### Changed
+- **One terminal**: The native terminal is now the only one. The classic xterm.js terminal and the New/Legacy choice in the settings are gone; old `/terminal/native` links still work.
+- **tmux 3.8 or newer is required**: Merlin refuses to start when tmux is missing, older than 3.8, or when an older tmux server is still running, and says what it found and how to fix it. The installer now treats tmux as required.
+- **`merlin restart` tells you when a start fails**: It used to report success; it now says the start failed and shows the end of the log.
+
 ## v0.43.0 (2026-11-15)
 
 ### Added
