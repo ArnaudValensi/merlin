@@ -80,8 +80,15 @@ Three control profiles, switchable from the menu:
 | Touch | Touch-friendly apps | Tap where you touch, long-press to right-click, drag to drag |
 
 Pinch to zoom in on the picture in any profile. **Keyboard** in the menu opens
-your phone's keyboard plus a row of Esc, Tab, Ctrl, Alt, arrows, Enter and
-Backspace.
+your phone's keyboard plus a row of Esc, Tab, Ctrl, Alt, arrows, Enter,
+Backspace and **Paste**. Paste types your phone's clipboard into the app (a
+password, a code): iPhone shows a small Paste bubble to confirm, Android asks
+for permission the first time. If the clipboard cannot be read, a text field
+opens instead: long press it, paste, then **Send**. Nothing reaches the app
+before Send.
+
+On a computer, Ctrl+V goes to the app as a key, which pastes the app's own
+clipboard, not your computer's.
 
 When the app ends (you quit the game), the player offers **Logs** (they open
 in the player; **Back** returns) and **Leave**.

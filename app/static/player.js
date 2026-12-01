@@ -25,6 +25,8 @@
     var sheet = document.getElementById('player-sheet');
     var keysRow = document.getElementById('player-keys');
     var kb = document.getElementById('player-kb');
+    var pasteBox = document.getElementById('player-paste');
+    var pasteField = document.getElementById('player-paste-text');
     var hint = document.getElementById('player-hint');
     var soundItem = sheet.querySelector('[data-action="sound"]');
     var soundState = document.getElementById('player-sound-state');
@@ -639,17 +641,19 @@
     }
 
     function openKeyboard() {
+        closePasteBox();
         keysRow.hidden = false;
         placeKeysRow();
         kb.value = '';
         kb.focus({preventScroll: true});
     }
-    function closeKeyboard() { keysRow.hidden = true; kb.blur(); }
+    function closeKeyboard() { closePasteBox(); keysRow.hidden = true; kb.blur(); }
 
     function placeKeysRow() {
         var vv = window.visualViewport;
         var offset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
         keysRow.style.bottom = offset + 'px';
+        pasteBox.style.bottom = offset + 'px';
     }
     if (window.visualViewport) window.visualViewport.addEventListener('resize', placeKeysRow);
 
@@ -658,6 +662,7 @@
         var b = e.target.closest('button');
         if (!b) return;
         if (b.getAttribute('data-action') === 'keyboard-close') { closeKeyboard(); return; }
+        if (b.getAttribute('data-action') === 'paste') { paste(); return; }
         var mod = b.getAttribute('data-mod');
         if (mod) {
             if (mods[mod]) delete mods[mod]; else mods[mod] = true;
@@ -667,6 +672,42 @@
         var key = b.getAttribute('data-key');
         if (key) withMods(function () { tapKey(key); });
     });
+
+    // Paste: the hidden field has nothing to long press, so the row reads the
+    // clipboard itself, in the tap's gesture (iOS shows its Paste bubble,
+    // Android asks once). The streamer types the text in order. No clipboard
+    // API, a refusal or nothing to read opens a visible field instead, where
+    // a long press pastes and Send types it: it is not the keyboard field,
+    // so nothing typed there reaches the app before Send.
+    function paste() {
+        var clip = navigator.clipboard;
+        if (!clip || !clip.readText) { openPasteBox(); return; }
+        clip.readText().then(function (text) {
+            if (!text) { openPasteBox(); return; }
+            send({t: 'text', s: text});
+            vibrate();
+            if (!keysRow.hidden) kb.focus({preventScroll: true});
+        }, openPasteBox);
+    }
+    function openPasteBox() {
+        keysRow.hidden = true;
+        pasteField.value = '';
+        pasteBox.hidden = false;
+        placeKeysRow();
+        pasteField.focus({preventScroll: true});
+    }
+    function closePasteBox() {
+        if (pasteBox.hidden) return;
+        pasteBox.hidden = true;
+        pasteField.value = '';
+    }
+    pasteBox.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var text = pasteField.value;
+        if (text) send({t: 'text', s: text});
+        openKeyboard();
+    });
+    pasteBox.querySelector('[data-action="paste-cancel"]').addEventListener('click', openKeyboard);
 
     kb.addEventListener('beforeinput', function (e) {
         if (e.inputType === 'deleteContentBackward') { e.preventDefault(); withMods(function () { tapKey('BackSpace'); }); }

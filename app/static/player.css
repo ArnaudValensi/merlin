@@ -19,14 +19,17 @@ body.player-body * {
     user-select: none;
     -webkit-touch-callout: none;
 }
-body.player-body .player-kb {
+body.player-body .player-kb,
+body.player-body .player-paste textarea {
     -webkit-user-select: text;
+    -webkit-touch-callout: default;  /* long press offers Paste */
     user-select: text;
 }
 .player-fab,
 .player-chip,
 .player-sheet button,
 .player-keys button,
+.player-paste button,
 .player-pad-btn,
 .player-dpad {
     touch-action: manipulation;  /* no double-tap zoom on fast presses */
@@ -249,6 +252,45 @@ body.player-body .player-kb {
     color: var(--text-primary);
 }
 .player-keys button.on { background: var(--accent-blue); border-color: var(--accent-blue); color: #08111f; }
+/* The paste field, when the clipboard cannot be read: long press, Paste, Send. */
+.player-paste {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 25;
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    margin: 0;
+    padding: 6px max(6px, env(safe-area-inset-left));
+    background: rgba(26, 29, 39, 0.95);
+    border-top: 1px solid var(--border);
+}
+.player-paste[hidden] { display: none; }
+.player-paste textarea {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 16px; /* no iOS zoom on focus */
+    resize: none;
+}
+.player-paste button {
+    flex: 0 0 auto;
+    min-width: 44px;
+    padding: 0 12px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text-primary);
+}
+.player-paste button[type="submit"] { background: var(--accent-blue); border-color: var(--accent-blue); color: #08111f; }
 .player-kb {
     position: fixed;
     left: 0;

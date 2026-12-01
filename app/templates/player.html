@@ -70,8 +70,14 @@
     <button type="button" data-key="Right">→</button>
     <button type="button" data-key="Return">Enter</button>
     <button type="button" data-key="BackSpace">⌫</button>
+    <button type="button" data-action="paste">Paste</button>
     <button type="button" data-action="keyboard-close" aria-label="Hide keyboard">✕</button>
 </div>
+<form id="player-paste" class="player-paste" aria-label="Paste text" hidden>
+    <textarea id="player-paste-text" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Long press here, Paste, then Send" aria-label="Text to paste"></textarea>
+    <button type="submit">Send</button>
+    <button type="button" data-action="paste-cancel" aria-label="Cancel">✕</button>
+</form>
 <input id="player-kb" class="player-kb" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Keyboard input">
 
 <div id="player-logs" class="player-logs" role="dialog" aria-labelledby="player-logs-title" hidden>

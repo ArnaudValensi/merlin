@@ -487,7 +487,11 @@ in. ICE then tries every pair; the selected one decides the path.
   Gamepad / Trackpad / Touch profiles on touch devices (remembered per app),
   the "Connection test" row (Auto, Direct, UPnP, STUN, Relay: a fresh session
   in that mode, until another or leaving; see "Reaching the machine"),
-  client-side pinch zoom, key row and phone keyboard, Wake Lock, fullscreen
+  client-side pinch zoom, key row and phone keyboard (its Paste button reads
+  `navigator.clipboard.readText()` in the tap's gesture and sends one `text`
+  message; no API, a refusal or an empty clipboard opens a visible field,
+  `#player-paste`, separate from `#player-kb` so typing in it sends nothing
+  before Send), Wake Lock, fullscreen
   plus landscape lock on Android, a home-screen hint on iPhone. When the app
   ends it offers Logs and Leave (the same as Leave in the sheet: back where
   the player was opened from, else the Apps page). The logs open over the

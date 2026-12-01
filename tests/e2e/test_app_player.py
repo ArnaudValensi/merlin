@@ -195,6 +195,80 @@ def test_key_row_sends_special_keys(phone):
     page.wait_for_selector("#player-keys", state="hidden")
 
 
+def _log_lines(log) -> list[str]:
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def _typed_after(log, seen: int, last: str, timeout: float = 10.0) -> list[str]:
+    """Keys pressed after line `seen` of the probe log, once `last` is released."""
+    deadline = time.monotonic() + timeout
+    lines: list[str] = []
+    while time.monotonic() < deadline:
+        lines = _log_lines(log)[seen:]
+        if f"keyup {last}" in lines:
+            break
+        time.sleep(0.05)
+    return [line.split()[1] for line in lines if line.startswith("keydown ")]
+
+
+def _open_keyboard(page) -> None:
+    page.tap("#player-menu-btn")
+    page.tap("[data-action='keyboard']")
+    page.wait_for_selector("#player-keys:not([hidden])")
+
+
+def test_paste_types_the_clipboard(phone, server):
+    page, log = phone
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=server)
+    page.evaluate("navigator.clipboard.writeText('hi ok')")
+    _open_keyboard(page)
+    seen = len(_log_lines(log))
+    page.tap("#player-keys [data-action='paste']")
+    assert _typed_after(log, seen, "k") == ["h", "i", "space", "o", "k"]
+    # The row stays, the keyboard field keeps the focus.
+    assert page.is_visible("#player-keys")
+    assert page.evaluate("document.activeElement.id") == "player-kb"
+
+
+def test_paste_without_the_clipboard_offers_a_field(phone):
+    """A refused or missing clipboard opens a field: typing there sends
+    nothing, Send types it all and brings the key row back."""
+    page, log = phone
+    page.evaluate(
+        "Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true})"
+    )
+    _open_keyboard(page)
+    SHOTS.mkdir(exist_ok=True)
+    page.screenshot(path=str(SHOTS / "player-keys.png"))
+    page.tap("#player-keys [data-action='paste']")
+    page.wait_for_selector("#player-paste:not([hidden])")
+    page.screenshot(path=str(SHOTS / "player-paste.png"))
+    assert page.is_hidden("#player-keys")
+    assert page.evaluate("document.activeElement.id") == "player-paste-text"
+    assert (
+        page.evaluate(
+            "getComputedStyle(document.getElementById('player-paste-text')).userSelect"
+        )
+        == "text"
+    )
+    seen = len(_log_lines(log))
+    page.keyboard.type("ab")
+    page.wait_for_timeout(300)
+    assert not [line for line in _log_lines(log)[seen:] if line.startswith("key")]
+    page.tap("#player-paste [type='submit']")
+    assert _typed_after(log, seen, "b") == ["a", "b"]
+    page.wait_for_selector("#player-paste", state="hidden")
+    assert page.is_visible("#player-keys")
+    assert page.evaluate("document.activeElement.id") == "player-kb"
+    # Cancel sends nothing and goes back to the row too.
+    page.tap("#player-keys [data-action='paste']")
+    page.fill("#player-paste-text", "zz")
+    page.tap("#player-paste [data-action='paste-cancel']")
+    page.wait_for_selector("#player-paste", state="hidden")
+    page.wait_for_timeout(300)
+    assert "keydown z" not in _log_lines(log)[seen:]
+
+
 def _chip_until(page, condition: str, timeout: int) -> None:
     """Wait for the chip, and say what it showed if it never does."""
     try:
