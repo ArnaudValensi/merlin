@@ -4,9 +4,10 @@ Implementation reference for the browser-based terminal, `/terminal`: tmux
 attached in control mode, its grid mirrored to the page as real DOM text in a
 native scrolling container, and a real text field for the keyboard. The user
 guide is [`docs/terminal.md`](../terminal.md); this doc covers how it is built.
-It was built by the native-terminal epic (`epics/cli/native-terminal/` in
-merlin-saas, journal included) beside the previous xterm.js terminal, which
-the legacy-terminal-removal epic then removed (`epics/cli/legacy-terminal-removal/`).
+It was built by the native-terminal epic
+(`epics/cli/archive/native-terminal/` in merlin-saas, journal included) beside
+the previous xterm.js terminal, which the legacy-terminal-removal epic then
+removed (`epics/cli/archive/legacy-terminal-removal/`).
 
 ## Architecture
 
