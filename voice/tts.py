@@ -42,8 +42,9 @@ DEFAULT_FORMAT = "wav"
 
 ELEVENLABS_URL = "https://api.elevenlabs.io/v1"
 ELEVENLABS_MODEL = "eleven_flash_v2_5"
-# Chosen by ear (epics/cli/voice-cloud-tts/research.md). Lucie is a library
-# voice (a paid plan), Sarah one of ElevenLabs' default voices.
+# Chosen by ear (merlin-saas epics/cli/archive/voice-cloud-tts/research.md).
+# Lucie is a library voice (a paid plan), Sarah one of ElevenLabs' default
+# voices.
 ELEVENLABS_VOICE_FR = "YxrwjAKoUKULGd0g8K9Y"
 ELEVENLABS_VOICE_EN = "EXAVITQu4vr4xnSDxMaL"
 ELEVENLABS_SPEED = 1.0
