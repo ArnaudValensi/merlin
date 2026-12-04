@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Merlin are documented in this file.
 
+## v0.46.0 (2026-12-04)
+
+### Added
+- **Clickable links to local files**: When the agent hands you a file or folder, it gives a link you click in Merlin's terminal to open it in the Files page, instead of a bare path.
+
 ## v0.45.1 (2026-12-04)
 
 ### Fixed
