@@ -19,6 +19,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Form, Request, UploadFile, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from board import sweep as board_sweep
 from merlin_ext import make_templates
@@ -471,6 +472,52 @@ async def transcribe_audio(
         return JSONResponse({"error": str(e)}, status_code=500)
     finally:
         _unlink_safe(tmp.name)
+
+
+class MicTrace(BaseModel):
+    """What the page knew when it asked for the mic, and what came back.
+
+    iOS refuses the mic now and then in the home-screen app, and after one
+    refusal it refuses every request of the page until a reload. The trace
+    says which kind a refusal was (``ms``: a refusal with no prompt shown
+    comes back in a few milliseconds; ``denials_before``: 0 for the first
+    one of the page) and in which state of the page it came.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    outcome: str = Field(max_length=40)
+    message: str | None = Field(default=None, max_length=300)
+    ms: int | None = None
+    seq: int | None = None
+    denials_before: int | None = None
+    permission: str | None = Field(default=None, max_length=20)
+    permission_after: str | None = Field(default=None, max_length=20)
+    audio_session: str | None = Field(default=None, max_length=30)
+    visibility: str | None = Field(default=None, max_length=20)
+    focused: bool | None = None
+    field_focused: bool | None = None
+    keyboard: bool | None = None
+    socket_open: bool | None = None
+    standalone: bool | None = None
+    page_age_s: float | None = None
+    since_shown_s: float | None = None
+    last_away_s: float | None = None
+    since_last_ok_s: float | None = None
+
+
+@api_router.post("/mic-trace")
+async def mic_trace(trace: MicTrace, request: Request):
+    """Write one mic request of a page into merlin.log: ``mic-trace granted``
+    or ``mic-trace denied`` (any other outcome), then the trace as JSON."""
+    record = trace.model_dump()
+    record["ua"] = (request.headers.get("user-agent") or "")[:200]
+    line = json.dumps(record, sort_keys=True)
+    if trace.outcome == "granted":
+        logger.info("mic-trace granted %s", line)
+    else:
+        logger.warning("mic-trace denied %s", line)
+    return JSONResponse({"status": "ok"})
 
 
 def _cleanup_clipboard() -> None:

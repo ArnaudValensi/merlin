@@ -516,6 +516,69 @@ class TestBroadcastVoiceError:
 
 
 # ---------------------------------------------------------------------------
+# Mic trace
+# ---------------------------------------------------------------------------
+
+
+class TestMicTrace:
+    """POST /api/terminal/mic-trace: one line in merlin.log per mic request."""
+
+    def _request(self, ua="Mozilla/5.0 (iPhone; CPU iPhone OS 26_6_1)"):
+        req = mock.Mock()
+        req.headers = {"user-agent": ua}
+        return req
+
+    def _logged(self, caplog, trace, ua=None):
+        req = self._request() if ua is None else self._request(ua)
+        with caplog.at_level("INFO", logger="merlin.terminal"):
+            result = asyncio.run(tr.mic_trace(trace, req))
+        assert result.status_code == 200
+        (rec,) = [r for r in caplog.records if r.getMessage().startswith("mic-trace")]
+        return rec
+
+    def test_a_refusal_is_a_warning_with_the_whole_trace(self, caplog):
+        trace = tr.MicTrace(
+            outcome="NotAllowedError",
+            message="The request is not allowed",
+            ms=4,
+            seq=3,
+            denials_before=0,
+            permission="prompt",
+            field_focused=True,
+            last_away_s=312.5,
+        )
+        rec = self._logged(caplog, trace)
+        assert rec.levelname == "WARNING"
+        kind, _, payload = rec.getMessage().partition(" {")
+        assert kind == "mic-trace denied"
+        data = json.loads("{" + payload)
+        assert data["outcome"] == "NotAllowedError"
+        assert data["ms"] == 4
+        assert data["denials_before"] == 0
+        assert data["field_focused"] is True
+        assert data["last_away_s"] == 312.5
+        assert "iPhone OS 26_6_1" in data["ua"]
+
+    def test_a_grant_is_info(self, caplog):
+        rec = self._logged(caplog, tr.MicTrace(outcome="granted", ms=900))
+        assert rec.levelname == "INFO"
+        assert rec.getMessage().startswith("mic-trace granted {")
+
+    def test_the_user_agent_is_bounded(self, caplog):
+        rec = self._logged(caplog, tr.MicTrace(outcome="granted"), ua="x" * 1000)
+        data = json.loads(rec.getMessage().partition(" ")[2].partition(" ")[2])
+        assert data["ua"] == "x" * 200
+
+    def test_unknown_keys_are_dropped_and_long_values_refused(self):
+        trace = tr.MicTrace.model_validate({"outcome": "granted", "secret": "nope"})
+        assert "secret" not in trace.model_dump()
+        with pytest.raises(ValueError):
+            tr.MicTrace(outcome="x" * 41)
+        with pytest.raises(ValueError):
+            tr.MicTrace(outcome="granted", message="m" * 301)
+
+
+# ---------------------------------------------------------------------------
 # Terminal CWD API
 # ---------------------------------------------------------------------------
 

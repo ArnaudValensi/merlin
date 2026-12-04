@@ -325,6 +325,39 @@ reconnect rule after a phone suspension are documented in
 - **Copy-mode guard**: injected text lands in a pane as if typed. If the pane is scrolled it is in tmux copy-mode, a modal keyboard grab, so those bytes would fire copy-mode key bindings (navigation, and some that kill the pane) instead of landing at the prompt. Before sending, `_transcribe_and_inject()` calls `board.sweep.exit_copy_mode(target)`, which reads that window's active pane and cancels the mode only if it is in one. Leaving copy-mode returns the view to the bottom, a deliberate tradeoff (dictation belongs at the prompt). The `200` fallback path injects client-side and is not covered by this guard.
 - **Voice mode** uploads each utterance through this same route, with its window as target and `auto_enter`; when that window has a voice session, the route tells it the result (`_note_voice`). See [`voice-mode.md`](voice-mode.md).
 
+### Mic refusals and the mic trace
+
+In the iOS home-screen app, Safari refuses the dictation mic now and then
+(`NotAllowedError`), and after one refusal it refuses every request of the
+page without asking again, until the page reloads. The notice says so and a
+tap on it reloads the page (`notice(..., action)` in `page.js`); the terminal
+reconnects to the same tmux, so nothing is lost.
+
+Why the first refusal comes is not known yet (reported in December 2026,
+several times a day, with no change to the mic code since the classic
+terminal). To find out, every dictation `getUserMedia` posts a trace to
+`POST /api/terminal/mic-trace` (`MicTrace` in `terminal/routes.py`), which
+writes one line to `merlin.log`: `mic-trace granted {...}` (INFO) or
+`mic-trace denied {...}` (WARNING), with the user agent. Read them with
+`grep mic-trace ~/.merlin/logs/merlin.log`. What tells the cases apart:
+
+- `denials_before`: 0 for the first refusal of a page, the only one that says
+  why. The ones after it are Safari's remembered refusal.
+- `ms`: how long the request took. A few milliseconds is a refusal with no
+  prompt shown; seconds is a prompt the user saw and dismissed.
+- `permission` and `permission_after`: the Permissions API's state for the
+  mic, read before and after (kept live from a query at load, never awaited
+  at the tap, so the request keeps its user gesture).
+- The page's state: `visibility`, `focused`, `field_focused`, `keyboard` (the
+  software keyboard up), `socket_open`, `standalone`, `audio_session`.
+- The times: `page_age_s`, `since_shown_s` (since the page last came back on
+  screen), `last_away_s` (how long it was away then), `since_last_ok_s`
+  (since the last granted request of the page).
+
+The page's trace is fire and forget (`keepalive`); a lost one changes nothing.
+`tests/e2e/test_terminal_native_parity.py` covers the refused and granted
+traces and the reload.
+
 ## Authentication
 
 Terminal access requires the same cookie auth as the rest of the dashboard. WebSocket auth is verified on the HTTP upgrade request. Unauthorized connections receive close code `4401`.

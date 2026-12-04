@@ -65,15 +65,22 @@
 
   let noticeTimer = null;
   // One line over the terminal, for a while (or until tapped) unless it is
-  // to stay.
-  function notice(message, level, stay) {
+  // to stay. ``action``: what a tap on it does, besides closing it.
+  let noticeAction = null;
+  function notice(message, level, stay, action) {
     noticeEl.textContent = message;
     noticeEl.className = 'nt-notice' + (level === 'error' ? ' error' : '');
     noticeEl.hidden = false;
+    noticeAction = action || null;
     clearTimeout(noticeTimer);
-    if (!stay) noticeTimer = setTimeout(() => { noticeEl.hidden = true; }, 8000);
+    if (!stay) noticeTimer = setTimeout(() => { noticeEl.hidden = true; noticeAction = null; }, 8000);
   }
-  noticeEl.addEventListener('click', () => { noticeEl.hidden = true; });
+  noticeEl.addEventListener('click', () => {
+    noticeEl.hidden = true;
+    const action = noticeAction;
+    noticeAction = null;
+    if (action) action();
+  });
   function showVoiceRefused(message) { notice(message || 'Voice input unavailable', 'warn'); }
 
   // -- the session --------------------------------------------------------------------
@@ -537,6 +544,66 @@
     store('auto-enter', autoEnterBtn.classList.contains('active') ? 'true' : 'false');
   });
 
+  // The mic trace: one line in merlin.log per mic request, granted or not,
+  // with what the page knew when it asked. iOS refuses the mic now and then
+  // in the home-screen app, and after one refusal it refuses every request
+  // until the page reloads: only the first refusal of a page says why.
+  const micStats = { requests: 0, denials: 0, lastOkAt: 0, shownAt: Date.now(), lastAwayMs: null, hiddenAt: 0 };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { micStats.hiddenAt = Date.now(); return; }
+    micStats.shownAt = Date.now();
+    if (micStats.hiddenAt) micStats.lastAwayMs = micStats.shownAt - micStats.hiddenAt;
+    micStats.hiddenAt = 0;
+  });
+  // Read once, kept live: a query awaited at the tap would come between the
+  // gesture and getUserMedia.
+  let micPermission = null;
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'microphone' })
+        .then((status) => { micPermission = status; }, () => { /* not queryable */ });
+    }
+  } catch (e) { /* not queryable */ }
+  const seconds = (ms) => Math.round(ms / 100) / 10;
+  function micContext() {
+    const vv = window.visualViewport;
+    return {
+      permission: micPermission ? micPermission.state : null,
+      audio_session: navigator.audioSession ? String(navigator.audioSession.type) : null,
+      visibility: document.visibilityState,
+      focused: document.hasFocus(),
+      field_focused: document.activeElement === field,
+      keyboard: !!(vv && window.innerHeight - vv.height > 120),
+      socket_open: !!(engine.ws && engine.ws.readyState === WebSocket.OPEN),
+      standalone: !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+        || navigator.standalone),
+      page_age_s: seconds(performance.now()),
+      since_shown_s: seconds(Date.now() - micStats.shownAt),
+      last_away_s: micStats.lastAwayMs === null ? null : seconds(micStats.lastAwayMs),
+      since_last_ok_s: micStats.lastOkAt ? seconds(Date.now() - micStats.lastOkAt) : null,
+    };
+  }
+  function traceMic(before, startedAt, err) {
+    const trace = Object.assign({}, before, {
+      outcome: err ? String(err.name || 'Error') : 'granted',
+      message: err ? String(err.message || '').slice(0, 300) : null,
+      ms: Math.round(performance.now() - startedAt),
+      seq: micStats.requests,
+      denials_before: micStats.denials,
+      permission_after: micPermission ? micPermission.state : null,
+    });
+    if (err && err.name === 'NotAllowedError') micStats.denials++;
+    if (!err) micStats.lastOkAt = Date.now();
+    try {
+      fetch('/api/terminal/mic-trace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(trace),
+        keepalive: true,
+      }).catch(() => { /* a lost trace */ });
+    } catch (e) { /* a lost trace */ }
+  }
+
   function showUploadDone() {
     micBtn.classList.add('upload-done');
     setTimeout(() => micBtn.classList.remove('upload-done'), 500);
@@ -690,12 +757,22 @@
         notice('Voice requires HTTPS: the mic API is unavailable over HTTP', 'error');
         return;
       }
+      const before = micContext();
+      micStats.requests++;
+      const startedAt = performance.now();
       // Safari refuses the mic while the page's audio session says
       // "playback": give it back to the default first.
       if (navigator.audioSession && navigator.audioSession.type === 'playback') {
         try { navigator.audioSession.type = 'auto'; } catch (e) { /* not settable */ }
       }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        traceMic(before, startedAt, err);
+        throw err;
+      }
+      traceMic(before, startedAt, null);
       audioChunks = [];
       const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/wav']
         .find((t) => MediaRecorder.isTypeSupported(t)) || '';
@@ -718,8 +795,11 @@
       mediaRecorder.start();
       micBtn.classList.add('recording');
     } catch (err) {
-      if (err.name === 'NotAllowedError') notice('Microphone permission denied', 'error');
-      else notice('Mic error: ' + err.message, 'error');
+      // Once refused, Safari refuses every request of the page without asking
+      // again: a reload is what gives the mic back.
+      if (err.name === 'NotAllowedError') {
+        notice('Microphone denied: tap here to reload and ask again', 'error', true, () => location.reload());
+      } else notice('Mic error: ' + err.message, 'error');
     }
   });
 

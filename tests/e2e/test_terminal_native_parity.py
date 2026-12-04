@@ -686,6 +686,68 @@ def test_a_refused_retry_drops_the_recording(browser, server):
     ctx.close()
 
 
+def _traced(pg) -> list[dict]:
+    """The mic traces the page posts, passed on to the real server."""
+    traces: list[dict] = []
+
+    def handle(route):
+        traces.append(route.request.post_data_json)
+        route.continue_()
+
+    pg.route("**/api/terminal/mic-trace", handle)
+    return traces
+
+
+def test_a_refused_mic_is_traced_and_its_notice_reloads(browser, server):
+    """Safari refuses every request of a page after one refusal: each one is
+    traced, counted, and the notice's tap reloads the page."""
+    ctx = browser.new_context(**DESKTOP)
+    ctx.add_init_script(
+        "navigator.mediaDevices.getUserMedia = () =>"
+        " Promise.reject(new DOMException('not allowed', 'NotAllowedError'));"
+    )
+    pg = ctx.new_page()
+    traces = _traced(pg)
+    _native(pg, server)
+    for _ in range(2):
+        with pg.expect_response("**/api/terminal/mic-trace") as resp:
+            pg.click("#mic-btn")
+        assert resp.value.status == 200
+    assert [t["outcome"] for t in traces] == ["NotAllowedError"] * 2
+    assert [t["denials_before"] for t in traces] == [0, 1]
+    assert [t["seq"] for t in traces] == [1, 2]
+    assert traces[0]["visibility"] == "visible"
+    assert traces[0]["socket_open"] is True
+    assert "reload" in pg.text_content("#nt-notice")
+    assert "recording" not in (pg.get_attribute("#mic-btn", "class") or "")
+    with pg.expect_navigation():
+        pg.click("#nt-notice")
+    wait_native(pg)
+    ctx.close()
+
+
+def test_a_granted_mic_is_traced(browser, server):
+    ctx = browser.new_context(**DESKTOP, permissions=["microphone"])
+    pg = ctx.new_page()
+    pg.route(
+        "**/api/terminal/transcribe",
+        lambda route: route.fulfill(
+            status=202, content_type="application/json", body='{"status": "accepted"}'
+        ),
+    )
+    traces = _traced(pg)
+    _native(pg, server)
+    with pg.expect_response("**/api/terminal/mic-trace"):
+        pg.click("#mic-btn")
+    pg.click("#mic-btn")
+    (trace,) = traces
+    assert trace["outcome"] == "granted"
+    assert trace["denials_before"] == 0
+    assert trace["since_last_ok_s"] is None
+    assert isinstance(trace["ms"], int)
+    ctx.close()
+
+
 # -- the connection --------------------------------------------------------------------------
 
 
