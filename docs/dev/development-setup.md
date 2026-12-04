@@ -44,6 +44,9 @@ uv run scripts.py test        # unit + integration tests (~4s)
 uv run scripts.py test-e2e    # E2E with Playwright (~2min)
 ```
 
+`uv run scripts.py vendor-mermaid <version>` rewrites `static/vendor/mermaid.min.js`
+from npm with Merlin's one patch (see [`markdown-export.md`](markdown-export.md)).
+
 E2E tests need Playwright; first-time setup:
 
 ```bash

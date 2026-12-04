@@ -141,13 +141,37 @@ next diagram looks again). The page must also be read as UTF-8 (every
 Merlin page is): mermaid decodes those entity codes with literal non-ASCII
 characters in its source.
 
-The vendored `static/vendor/mermaid.min.js` carries one patch, marked by a
-comment at its top. Mermaid wraps an HTML label only when its measured
-width equals the wrapping width (200 px) exactly; on a screen scaled by
-133 % or 175 % the measure is a hair off, the label stays on one line and
-its box clips it. The patch wraps within 1 px of that width. Mermaid 12
-still compares exactly: an upgrade must carry the patch again
-(`tests/unit/test_vendored_mermaid.py` fails without it).
+The vendored `static/vendor/mermaid.min.js` is npm `mermaid@11.13.0`
+(`package/dist/mermaid.min.js`) with one patch, named by a comment at its
+top. Mermaid wraps an HTML label only when its measured width equals the
+wrapping width (200 px) exactly (`X.width===Y` in `addHtmlSpan`); on a
+screen scaled by 133 % or 175 % the measure is a hair off, the label stays
+on one line and its box clips it. The patch makes that one comparison
+`Math.abs(X.width-Y)<1`; nothing else differs from upstream. Mermaid 12
+still compares exactly (upstream issues #7794, #8608, #6982; unmerged PRs
+#7338, #8233, #8242).
+
+The file is written by a command, never by hand:
+
+```bash
+uv run scripts.py vendor-mermaid 11.13.0
+```
+
+`tools/vendor_mermaid.py` downloads the npm tarball of that version
+(standard library only), finds the comparison by a pattern anchored on what
+follows it (the label's `display: table` style), which matches both shapes
+seen upstream (11.13 `d.width===r&&(l.style(...`, 12.x
+`k.width===o?(g.style(...`), patches it, prepends the header and writes the
+file. It prints the version, the upstream sha256 and the written file's
+sha256. To upgrade, run it with the new version, run the diagram tests
+(`tests/e2e/test_markdown_render_module.py`) and commit the file. When the
+pattern matches zero times or several, the command exits 1 and writes
+nothing: the upstream code changed, so a person reads the new `addHtmlSpan`
+and updates the pattern (and its fixtures in
+`tests/unit/test_vendored_mermaid.py`), or drops the patch if upstream
+fixed the comparison. That test checks the vendored file through the
+tool's own patterns: patched exactly once, no exact comparison left, the
+header present.
 
 A `null` from `resolveImage` or `resolveLink` cuts: a link is replaced by
 its children, an image by `<span class="export-cut">` with its alt text.

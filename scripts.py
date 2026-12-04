@@ -116,6 +116,13 @@ def cmd_render_icons(args):
         print(f"  → static/icons/{name}/ ({len(env_color.ICON_FILES)} files)")
 
 
+def cmd_vendor_mermaid(args):
+    """Vendor mermaid.min.js from npm with Merlin's patch (tools/vendor_mermaid.py)."""
+    from tools import vendor_mermaid
+
+    sys.exit(vendor_mermaid.main(args.version))
+
+
 def cmd_lint(args):
     """Run ruff lint + format check + ty."""
     lint = run(["uvx", RUFF, "check", "."])
@@ -153,6 +160,20 @@ def main():
     sub.add_parser(
         "render-icons", help="Render the app icons of every environment color"
     )
+    vendor = sub.add_parser(
+        "vendor-mermaid",
+        help="Download mermaid.min.js from npm, patch it, write static/vendor/",
+        description=(
+            "Download package/dist/mermaid.min.js of the npm tarball of VERSION,"
+            " apply Merlin's one patch (an HTML label wraps within 1px of the"
+            " wrapping width), prepend the header comment and write"
+            " static/vendor/mermaid.min.js. Refuses, and writes nothing, when the"
+            " patch does not match exactly once: the upstream code changed."
+            " See docs/dev/markdown-export.md."
+        ),
+        epilog="example: uv run scripts.py vendor-mermaid 11.13.0",
+    )
+    vendor.add_argument("version", help="the mermaid version, e.g. 11.13.0")
     sub.add_parser("lint", help="Run ruff lint + format check + pyright")
     sub.add_parser(
         "validate", help="Full validation: lint + format + typecheck + tests"
@@ -168,6 +189,7 @@ def main():
         "test": cmd_test,
         "test-e2e": cmd_test_e2e,
         "render-icons": cmd_render_icons,
+        "vendor-mermaid": cmd_vendor_mermaid,
         "lint": cmd_lint,
         "validate": cmd_validate,
     }
