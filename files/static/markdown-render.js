@@ -107,27 +107,48 @@ const MerlinMarkdown = (() => {
 
     let mermaidLoading = null;
 
-    const MERMAID_FONT = "'Geist Mono', monospace";
-    const MERMAID_FONT_SIZE = '16px'; // mermaid's own default
+    const MERMAID_FONT_FAMILY = 'Geist Mono';
+    const MERMAID_FONT = "'" + MERMAID_FONT_FAMILY + "', monospace";
     const FONT_WAIT_MS = 5000;
+
+    let diagramFontsLoading = null;
 
     // Mermaid sizes each box from its label measured as it draws. A web font
     // is only fetched once text uses it (document.fonts.ready does not wait
     // for that), so a diagram drawn first measured its labels in the fallback
     // monospace, narrower than Geist Mono: once Geist arrived the labels
-    // overflowed their boxes and were clipped. The faces the diagram's text
-    // needs, normal and bold, are loaded first. A font that never answers
-    // holds the diagram FONT_WAIT_MS at most.
-    function loadDiagramFont(text) {
+    // overflowed their boxes and were clipped. Every Geist Mono face the page
+    // declares is loaded before the first diagram, whatever characters and
+    // weights its labels use (an entity code such as #322; only becomes a
+    // latin-ext character inside mermaid). Once per page: every diagram shares
+    // the one promise. Each face settles, loaded or failed (a failed face
+    // leaves mermaid measuring with what there is), and the wait is bounded by
+    // FONT_WAIT_MS. A face that arrives later does not redraw the diagrams.
+    function geistMonoFaces() {
         const fonts = document.fonts;
-        if (!fonts || !fonts.load) return Promise.resolve();
-        const sample = text || ' ';
-        const loaded = Promise.all([
-            fonts.load(MERMAID_FONT_SIZE + ' ' + MERMAID_FONT, sample),
-            fonts.load('bold ' + MERMAID_FONT_SIZE + ' ' + MERMAID_FONT, sample),
-        ]).catch(() => null);
-        const late = new Promise(resolve => setTimeout(resolve, FONT_WAIT_MS));
-        return Promise.race([loaded, late]);
+        const faces = [];
+        if (!fonts || typeof fonts.forEach !== 'function') return faces;
+        fonts.forEach(face => {
+            // Chromium reports the family as written, quotes included.
+            const family = String(face.family).trim().replace(/^(["'])(.*)\1$/, '$2');
+            if (family === MERMAID_FONT_FAMILY) faces.push(face);
+        });
+        return faces;
+    }
+
+    function loadDiagramFonts() {
+        if (diagramFontsLoading) return diagramFontsLoading;
+        const faces = geistMonoFaces();
+        // No face declared (yet): nothing to wait for. Not remembered, so a
+        // stylesheet that declares them later is still seen by the next diagram.
+        if (!faces.length) return Promise.resolve();
+        let timer = null;
+        const late = new Promise(resolve => { timer = setTimeout(resolve, FONT_WAIT_MS); });
+        const settled = Promise.allSettled(faces.map(face => {
+            try { return face.load(); } catch (err) { return Promise.reject(err); }
+        })).then(() => clearTimeout(timer));
+        diagramFontsLoading = Promise.race([settled, late]);
+        return diagramFontsLoading;
     }
 
     function loadMermaid(url) {
@@ -173,7 +194,9 @@ const MerlinMarkdown = (() => {
         const extraClass = placeholder.className || '';
         const id = 'mermaid-' + (++mermaidIdCounter);
         try {
-            await Promise.all([loadMermaid(mermaidUrl), loadDiagramFont(code)]);
+            const fontsReady = loadDiagramFonts();
+            await loadMermaid(mermaidUrl);
+            await fontsReady;
             const { svg } = await mermaid.render(id, code);
             const wrapper = doc.createElement('div');
             wrapper.className = ('mermaid-diagram ' + extraClass).trim();

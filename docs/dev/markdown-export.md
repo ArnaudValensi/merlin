@@ -121,12 +121,25 @@ element. The host:
 | `finalize(root)` | none | the guard over what mermaid drew |
 
 Every diagram (a fence, a `.mmd` image, a `.mmd` file opened in Files)
-goes through `renderMermaidBlock`, which loads Geist Mono first, normal
-and bold, for the diagram's own characters (`document.fonts.load`, 5 s at
-most). Mermaid sizes each box from its label measured as it draws, and a
-web font is only fetched once text uses it: drawn before, the labels were
-measured in the narrower fallback monospace and clipped once Geist
-arrived. The page must declare the faces (`geist-fonts.css`).
+goes through `renderMermaidBlock`, which waits for the Geist Mono fonts
+first (`loadDiagramFonts`). Mermaid sizes each box from its label measured
+as it draws, and a web font is only fetched once text uses it: drawn
+before, the labels were measured in the narrower fallback monospace and
+clipped once Geist arrived. So every Geist Mono face the page declares in
+`document.fonts` is loaded (`face.load()`), whatever the diagram's text:
+each weight (400, 500, 700) in its latin and latin-ext subsets, since a
+label's characters can come from entity codes (`#322;` is `ł`) that only
+mermaid decodes. The wait happens once per page, shared by every diagram.
+Each face settles, loaded or failed (`Promise.allSettled`): a face that
+fails does not end the wait for the others, and leaves mermaid measuring
+with what there is. The wait is bounded by 5 s, its timer cleared once the
+faces settle, so a document with many diagrams waits that bound once. A
+face slower than the bound does not redraw the diagrams. The page must
+declare the faces (`geist-fonts.css`) in a stylesheet read before the
+first diagram renders; a page that declares none renders at once (and the
+next diagram looks again). The page must also be read as UTF-8 (every
+Merlin page is): mermaid decodes those entity codes with literal non-ASCII
+characters in its source.
 
 The vendored `static/vendor/mermaid.min.js` carries one patch, marked by a
 comment at its top. Mermaid wraps an HTML label only when its measured
