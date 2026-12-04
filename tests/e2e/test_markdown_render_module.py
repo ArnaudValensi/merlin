@@ -7,7 +7,8 @@ unbounded argument spread once overflowed Chromium's stack), a cut link with
 many children keeps them all, a host's null cuts links and images, an
 image the host cut or has not resolved yet is never requested, and a
 diagram drawn before its font was ever used keeps every label inside its
-box (mermaid measures the labels as it draws).
+box (mermaid measures the labels as it draws), and so does a label too long
+for one line on a screen scaled by 133 % (the vendored mermaid is patched).
 """
 
 from pathlib import Path
@@ -74,31 +75,46 @@ const host = {
 """
 
 
-@pytest.fixture(scope="module", params=["chromium", "firefox"])
-def page_factory(request):
+def serve_from(requested: list[str]):
+    def serve(route):
+        path = route.request.url[len(ORIGIN) :].split("?")[0]
+        requested.append(path)
+        if path in ASSETS:
+            ctype, body = ASSETS[path]
+            route.fulfill(status=200, content_type=ctype, body=body)
+        else:
+            route.fulfill(status=404, body=b"")
+
+    return serve
+
+
+def open_page(browser, serve, path="/"):
+    page = browser.new_page()
+    page.route(f"{ORIGIN}/**", serve)
+    page.goto(f"{ORIGIN}{path}")
+    page.wait_for_function("window.MerlinMarkdown && window.marked")
+    return page
+
+
+# One Playwright for the module: the sync API cannot run inside another.
+@pytest.fixture(scope="module")
+def playwright():
     with sync_playwright() as p:
-        browser = getattr(p, request.param).launch(headless=True)
-        requested: list[str] = []
+        yield p
 
-        def serve(route):
-            path = route.request.url[len(ORIGIN) :].split("?")[0]
-            requested.append(path)
-            if path in ASSETS:
-                ctype, body = ASSETS[path]
-                route.fulfill(status=200, content_type=ctype, body=body)
-            else:
-                route.fulfill(status=404, body=b"")
 
-        def make(path="/"):
-            requested.clear()
-            page = browser.new_page()
-            page.route(f"{ORIGIN}/**", serve)
-            page.goto(f"{ORIGIN}{path}")
-            page.wait_for_function("window.MerlinMarkdown && window.marked")
-            return page
+@pytest.fixture(scope="module", params=["chromium", "firefox"])
+def page_factory(request, playwright):
+    browser = getattr(playwright, request.param).launch(headless=True)
+    requested: list[str] = []
+    serve = serve_from(requested)
 
-        yield make, requested
-        browser.close()
+    def make(path="/"):
+        requested.clear()
+        return open_page(browser, serve, path)
+
+    yield make, requested
+    browser.close()
 
 
 def test_a_very_long_document_arrives_whole(page_factory):
@@ -215,3 +231,43 @@ def test_a_diagram_drawn_before_its_font_keeps_its_labels_whole(page_factory):
     assert result["mono"] > 0  # the labels are drawn in Geist Mono
     assert result["over"] == []
     page.close()
+
+
+LONG_LABEL_MD = """```mermaid
+flowchart TB
+    a["chaque commande, avec son tick"] --> b["Un tick : les commandes,<br/>puis les règles"]
+```
+"""
+
+
+def test_a_long_label_wraps_on_a_scaled_screen(playwright):
+    # Mermaid wraps a label only when its measured width equals the wrapping
+    # width exactly; at a device scale of 4/3 the measure is a hair off, the
+    # label stayed on one line and its box clipped it.
+    browser = playwright.chromium.launch(
+        headless=True, args=["--force-device-scale-factor=1.333"]
+    )
+    try:
+        page = open_page(browser, serve_from([]), "/diagram")
+        result = page.evaluate(
+            "async (md) => {"
+            + HOST_JS
+            + """
+            const el = await MerlinMarkdown.render(md, host);
+            document.body.appendChild(el);
+            await document.fonts.ready;
+            return [...el.querySelectorAll('.mermaid-diagram svg .node foreignObject')].map(fo => {
+                const box = parseFloat(fo.getAttribute('width'));
+                const scale = fo.getBoundingClientRect().width / box;
+                const range = document.createRange();
+                range.selectNodeContents(fo.querySelector('p') || fo);
+                const text = range.getBoundingClientRect().width / scale;
+                return [fo.textContent, Math.round(box), Math.round(text)];
+            });
+        }""",
+            LONG_LABEL_MD,
+        )
+    finally:
+        browser.close()
+    assert len(result) == 2
+    assert [r for r in result if r[2] > r[1] + 0.5] == []

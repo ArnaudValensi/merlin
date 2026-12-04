@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Merlin are documented in this file.
 
+## Unreleased
+
+### Fixed
+- **Long Mermaid labels cut off on scaled screens**: On a screen or browser zoom of 133 % or 175 %, a diagram label too long for one line stayed on one line and was clipped. It now wraps inside its box.
+
 ## v0.45.0 (2026-12-04)
 
 ### Added

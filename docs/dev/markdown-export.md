@@ -128,6 +128,14 @@ web font is only fetched once text uses it: drawn before, the labels were
 measured in the narrower fallback monospace and clipped once Geist
 arrived. The page must declare the faces (`geist-fonts.css`).
 
+The vendored `static/vendor/mermaid.min.js` carries one patch, marked by a
+comment at its top. Mermaid wraps an HTML label only when its measured
+width equals the wrapping width (200 px) exactly; on a screen scaled by
+133 % or 175 % the measure is a hair off, the label stays on one line and
+its box clips it. The patch wraps within 1 px of that width. Mermaid 12
+still compares exactly: an upgrade must carry the patch again
+(`tests/unit/test_vendored_mermaid.py` fails without it).
+
 A `null` from `resolveImage` or `resolveLink` cuts: a link is replaced by
 its children, an image by `<span class="export-cut">` with its alt text.
 The CSS is `markdown-render.css`; `files.css` and `export.css` hold no
