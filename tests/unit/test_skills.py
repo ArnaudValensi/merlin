@@ -37,7 +37,7 @@ def make_skill(base: Path, dir_name: str, **kwargs) -> Path:
     return make_skill_in(base / "skills", dir_name, **kwargs)
 
 
-# The core repo skills/ source (merlin, merlin-jobs, merlin-dashboard, merlin-review) is
+# The core repo skills/ source (merlin, merlin-jobs, merlin-dashboard, merlin-file-link, merlin-review) is
 # always active and resolves to the *real* repo via paths.app_dir(). That is
 # deliberate: core skills are shipped repo data, so tests exercise the real
 # thing (unlike the notes/canonical homes, which are redirected to a tmp
@@ -307,6 +307,7 @@ class TestRealRepoSkills:
             "merlin",
             "merlin-jobs",
             "merlin-dashboard",
+            "merlin-file-link",
             "merlin-review",
         ):
             assert name in specs, f"missing {name}"
@@ -342,6 +343,7 @@ class TestRealRepoSkills:
             "merlin",
             "merlin-jobs",
             "merlin-dashboard",
+            "merlin-file-link",
             "merlin-review",
         ):
             assert registry[name].source == "core"

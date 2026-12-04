@@ -44,7 +44,7 @@ merlin/
 │   └── commands/              # merlin notes search / kb / remember commands
 ├── timeline/                  # Built-in private agent-activity Timeline extension
 │   └── commands/emit.py       # Provider-neutral, server-independent emitter
-├── skills/                    # Core operational skills (merlin/, merlin-jobs/, merlin-dashboard/, merlin-review/) — always active; merlin-notes ships in notes/skills/
+├── skills/                    # Core operational skills (merlin/, merlin-jobs/, merlin-dashboard/, merlin-file-link/, merlin-review/) — always active; merlin-notes ships in notes/skills/
 ├── tools/                     # Standalone scripts (kokoro-tts-server.py: the reference voice-mode TTS server)
 ├── tests/                     # Tests for core modules
 ├── agent/

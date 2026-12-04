@@ -35,7 +35,7 @@ nothing may silently override them. Core may shadow an extension; extensions
 take precedence over the user home.
 
 Why core is its own source: the operational skills (`merlin`, `merlin-jobs`,
-`merlin-dashboard`, `merlin-review`) must aggregate whatever extensions are
+`merlin-dashboard`, `merlin-file-link`, `merlin-review`) must aggregate whatever extensions are
 on, so they ship in the always-active core `skills/`. A skill that belongs to
 an extension ships with it and follows its enabled state: `merlin-notes`
 lives under `notes/skills/` and exists only when notes is enabled.
