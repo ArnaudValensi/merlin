@@ -7,6 +7,9 @@ All notable user-facing changes to Merlin are documented in this file.
 ### Added
 - **Paste into an app from your phone**: The key row of the app player's keyboard has a Paste button that types your clipboard into the app. When the clipboard cannot be read, a field opens where you long press, paste and send.
 
+### Fixed
+- **Mermaid labels no longer cut off**: The text of a diagram in a markdown document was often clipped at the edge of its box. Labels now fit their boxes, in the Files page and in exported sites.
+
 ## v0.44.0 (2026-12-01)
 
 ### Added

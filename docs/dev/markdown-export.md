@@ -120,6 +120,14 @@ element. The host:
 | `prepare(root)` | none | the guard over the parsed markdown |
 | `finalize(root)` | none | the guard over what mermaid drew |
 
+Every diagram (a fence, a `.mmd` image, a `.mmd` file opened in Files)
+goes through `renderMermaidBlock`, which loads Geist Mono first, normal
+and bold, for the diagram's own characters (`document.fonts.load`, 5 s at
+most). Mermaid sizes each box from its label measured as it draws, and a
+web font is only fetched once text uses it: drawn before, the labels were
+measured in the narrower fallback monospace and clipped once Geist
+arrived. The page must declare the faces (`geist-fonts.css`).
+
 A `null` from `resolveImage` or `resolveLink` cuts: a link is replaced by
 its children, an image by `<span class="export-cut">` with its alt text.
 The CSS is `markdown-render.css`; `files.css` and `export.css` hold no

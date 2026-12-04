@@ -4,8 +4,10 @@ from a fake origin with marked and the module, and a host written here.
 
 Covers what node cannot (the DOM): a very long document arrives whole (an
 unbounded argument spread once overflowed Chromium's stack), a cut link with
-many children keeps them all, a host's null cuts links and images, and an
-image the host cut or has not resolved yet is never requested.
+many children keeps them all, a host's null cuts links and images, an
+image the host cut or has not resolved yet is never requested, and a
+diagram drawn before its font was ever used keeps every label inside its
+box (mermaid measures the labels as it draws).
 """
 
 from pathlib import Path
@@ -24,6 +26,11 @@ PAGE = """<!doctype html><html><head>
 <script src="/markdown-render.js"></script>
 </head><body></body></html>"""
 
+# The page a diagram renders in: the Geist faces declared, none used yet.
+DIAGRAM_PAGE = PAGE.replace(
+    "<head>", '<head><link rel="stylesheet" href="/geist-fonts.css">'
+)
+
 ASSETS = {
     "/": ("text/html", PAGE.encode()),
     "/marked.min.js": (
@@ -34,6 +41,22 @@ ASSETS = {
         "application/javascript",
         (ROOT / "files/static/markdown-render.js").read_bytes(),
     ),
+    "/diagram": ("text/html", DIAGRAM_PAGE.encode()),
+    "/geist-fonts.css": (
+        "text/css",
+        (ROOT / "static/vendor/geist-fonts.css").read_bytes(),
+    ),
+    "/mermaid.min.js": (
+        "application/javascript",
+        (ROOT / "static/vendor/mermaid.min.js").read_bytes(),
+    ),
+    **{
+        f"/fonts/{name}": (
+            "font/woff2",
+            (ROOT / "static/vendor/fonts" / name).read_bytes(),
+        )
+        for name in ("GeistMono-latin.woff2", "GeistMono-latin-ext.woff2")
+    },
     "/ok.png": (
         "image/svg+xml",
         b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>',
@@ -66,11 +89,11 @@ def page_factory(request):
             else:
                 route.fulfill(status=404, body=b"")
 
-        def make():
+        def make(path="/"):
             requested.clear()
             page = browser.new_page()
             page.route(f"{ORIGIN}/**", serve)
-            page.goto(f"{ORIGIN}/")
+            page.goto(f"{ORIGIN}{path}")
             page.wait_for_function("window.MerlinMarkdown && window.marked")
             return page
 
@@ -147,4 +170,48 @@ def test_no_image_is_requested_before_the_host_resolved_it(page_factory):
     )
     assert "/ok.png" in requested
     assert not [p for p in requested if "gone" in p]
+    page.close()
+
+
+DIAGRAM_MD = """```mermaid
+flowchart LR
+    a["main d'aujourd'hui"] --> b["tes 27 commits, en un seul"]
+    b --> c["`**mes retouches** en gras`"] --> d["une cellule vide"]
+```
+"""
+
+
+def test_a_diagram_drawn_before_its_font_keeps_its_labels_whole(page_factory):
+    # Nothing on the page has used Geist Mono yet: the browser has not fetched
+    # it. Measured in the fallback monospace, narrower, the boxes were too
+    # small once Geist arrived and the labels were clipped.
+    make, _ = page_factory
+    page = make("/diagram")
+    result = page.evaluate(
+        "async (md) => {"
+        + HOST_JS
+        + """
+        const el = await MerlinMarkdown.render(md, host);
+        document.body.appendChild(el);
+        await document.fonts.ready;
+        const labels = [...el.querySelectorAll('.mermaid-diagram svg .node foreignObject')];
+        const over = labels.map(fo => {
+            const box = parseFloat(fo.getAttribute('width'));
+            const scale = fo.getBoundingClientRect().width / box;
+            const range = document.createRange();
+            range.selectNodeContents(fo.querySelector('p') || fo);
+            const text = range.getBoundingClientRect().width / scale;
+            return [fo.textContent, Math.round(box), Math.round(text)];
+        }).filter(([, box, text]) => text > box + 0.5);
+        const mono = [...document.fonts].filter(
+            f => f.family.includes('Geist Mono') && f.status === 'loaded');
+        return {labels: labels.length, over, mono: mono.length,
+                bold: !!el.querySelector('.node strong, .node b')};
+    }""",
+        DIAGRAM_MD,
+    )
+    assert result["labels"] == 4
+    assert result["bold"]
+    assert result["mono"] > 0  # the labels are drawn in Geist Mono
+    assert result["over"] == []
     page.close()

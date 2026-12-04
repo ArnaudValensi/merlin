@@ -107,6 +107,29 @@ const MerlinMarkdown = (() => {
 
     let mermaidLoading = null;
 
+    const MERMAID_FONT = "'Geist Mono', monospace";
+    const MERMAID_FONT_SIZE = '16px'; // mermaid's own default
+    const FONT_WAIT_MS = 5000;
+
+    // Mermaid sizes each box from its label measured as it draws. A web font
+    // is only fetched once text uses it (document.fonts.ready does not wait
+    // for that), so a diagram drawn first measured its labels in the fallback
+    // monospace, narrower than Geist Mono: once Geist arrived the labels
+    // overflowed their boxes and were clipped. The faces the diagram's text
+    // needs, normal and bold, are loaded first. A font that never answers
+    // holds the diagram FONT_WAIT_MS at most.
+    function loadDiagramFont(text) {
+        const fonts = document.fonts;
+        if (!fonts || !fonts.load) return Promise.resolve();
+        const sample = text || ' ';
+        const loaded = Promise.all([
+            fonts.load(MERMAID_FONT_SIZE + ' ' + MERMAID_FONT, sample),
+            fonts.load('bold ' + MERMAID_FONT_SIZE + ' ' + MERMAID_FONT, sample),
+        ]).catch(() => null);
+        const late = new Promise(resolve => setTimeout(resolve, FONT_WAIT_MS));
+        return Promise.race([loaded, late]);
+    }
+
     function loadMermaid(url) {
         if (typeof mermaid !== 'undefined') return Promise.resolve();
         if (mermaidLoading) return mermaidLoading;
@@ -128,7 +151,7 @@ const MerlinMarkdown = (() => {
                         secondaryColor: '#222633',
                         tertiaryColor: '#2a2e3d',
                     },
-                    fontFamily: "'Geist Mono', monospace",
+                    fontFamily: MERMAID_FONT,
                 });
                 resolve();
             };
@@ -150,7 +173,7 @@ const MerlinMarkdown = (() => {
         const extraClass = placeholder.className || '';
         const id = 'mermaid-' + (++mermaidIdCounter);
         try {
-            await loadMermaid(mermaidUrl);
+            await Promise.all([loadMermaid(mermaidUrl), loadDiagramFont(code)]);
             const { svg } = await mermaid.render(id, code);
             const wrapper = doc.createElement('div');
             wrapper.className = ('mermaid-diagram ' + extraClass).trim();
