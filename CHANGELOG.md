@@ -2,7 +2,7 @@
 
 All notable user-facing changes to Merlin are documented in this file.
 
-## Unreleased
+## v0.45.0 (2026-12-04)
 
 ### Added
 - **Paste into an app from your phone**: The key row of the app player's keyboard has a Paste button that types your clipboard into the app. When the clipboard cannot be read, a field opens where you long press, paste and send.
