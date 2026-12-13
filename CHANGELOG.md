@@ -2,6 +2,12 @@
 
 All notable user-facing changes to Merlin are documented in this file.
 
+## v0.46.1 (2026-12-13)
+
+### Fixed
+- **Voice mode in a session whose name has a space**: Voice mode refused to start with "Not a terminal window". It now works there like anywhere else.
+- **Dictation in a session whose name has a space**: The text could land in another window if you switched while it was being transcribed. It now goes to the window where you stopped recording.
+
 ## v0.46.0 (2026-12-04)
 
 ### Added
