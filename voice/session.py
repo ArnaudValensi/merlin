@@ -130,7 +130,6 @@ _WINDOW_FIELDS = (
     "@agent_transcript_mark",
     "@agent_conv",
 )
-_TARGET_RE = re.compile(r"[^:\s]+:@\d+")
 _ANSI = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|[\x00-\x08\x0b-\x1f\x7f]"
 )
@@ -156,11 +155,6 @@ def _boundary(path: Path, mark: str) -> tuple[int, datetime | None]:
 def tool_label(name: str) -> str:
     """A short label for a tool call (an MCP tool shows its own name)."""
     return TOOL_LABELS.get(name) or name.rsplit("__", 1)[-1] or "tool"
-
-
-def valid_target(target: str) -> bool:
-    """The dictation target rule: ``session:window_id``."""
-    return bool(_TARGET_RE.fullmatch(target or ""))
 
 
 def pane_excerpt(raw: str | None, lines: int = EXCERPT_LINES) -> str:
@@ -939,7 +933,7 @@ async def start_session(
     """Start voice mode on a window, or return its running session (with the
     language and the view updated). Raises StartRefused with the reason it
     cannot run."""
-    if not valid_target(target):
+    if not sweep.valid_target(target):
         raise StartRefused("Not a terminal window")
     async with _lock(target):
         existing = _sessions.get(target)
@@ -961,7 +955,7 @@ async def preflight(target: str) -> tuple[tts.TtsConfig, str]:
     the page shows a window, to say why it cannot start there."""
     from lib import skills
 
-    if not valid_target(target):
+    if not sweep.valid_target(target):
         raise StartRefused("Not a terminal window")
     config = tts.tts_config()
     if config is None:

@@ -254,7 +254,8 @@ Where reading starts (`VoiceSession._open_reader`, `_boundary`):
 
 ## The voice session
 
-One `VoiceSession` per target window (`session:@id`, the dictation rule).
+One `VoiceSession` per target window (`session:@id`, checked by
+`board.sweep.valid_target`, the same rule as dictation's).
 Start (`POST /api/voice/start {target, lang}`) refuses, with a reason the
 console shows: not a terminal window, no voice server configured, a format the
 browser cannot play, the window is gone, Codex, no Claude Code session in the

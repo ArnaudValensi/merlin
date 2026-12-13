@@ -104,7 +104,7 @@ async def api_start(body: StartBody):
 
 @api_router.post("/stop")
 async def api_stop(body: Target):
-    if not session.valid_target(body.target):
+    if not sweep.valid_target(body.target):
         return _bad_target()
     await session.stop_session(body.target, "Voice mode turned off")
     return {"ok": True}
@@ -113,7 +113,7 @@ async def api_stop(body: Target):
 @api_router.get("/session")
 async def api_session(target: str):
     """The session's state, for a page that just (re)connected."""
-    if not session.valid_target(target):
+    if not sweep.valid_target(target):
         return _bad_target()
     running = session.get(target)
     if running is None:

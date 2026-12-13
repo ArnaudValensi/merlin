@@ -2,6 +2,8 @@
 
 import subprocess
 
+import pytest
+
 from board import sweep
 
 
@@ -138,6 +140,39 @@ class TestSanitizeSessionName:
     def test_empty_falls_back(self):
         assert sweep.sanitize_session_name("") == "session"
         assert sweep.sanitize_session_name("  ") == "session"
+
+
+@pytest.mark.parametrize(
+    "target,valid",
+    [
+        ("merlin:@12", True),
+        ("my-proj_x:@3", True),
+        ("projé:@1", True),
+        # tmux keeps the spaces of a session name, its edges included.
+        ("music lessons:@381", True),
+        (" lead trail :@3", True),
+        (" :@2", True),
+        ("", False),
+        ("merlin", False),
+        ("merlin:12", False),
+        ("merlin:@", False),
+        (":@1", False),
+        ("a:b:@1", False),
+        # Nothing around the window id, and only ASCII digits in it.
+        ("merlin:@12 ", False),
+        ("merlin: @12", False),
+        ("merlin:@ 12", False),
+        ("merlin:@12\n", False),
+        ("merlin:@١٢", False),
+        # Control characters, which tmux refuses in a session name.
+        ("\tmerlin:@12", False),
+        ("mer\nlin:@12", False),
+        ("mer\0lin:@12", False),
+        ("mer\x7flin:@12", False),
+    ],
+)
+def test_valid_target(target, valid):
+    assert sweep.valid_target(target) is valid
 
 
 class TestCheckedSweep:

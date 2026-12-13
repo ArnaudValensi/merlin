@@ -14,6 +14,7 @@ launch cwd (`@agent_cwd`) are stamped by the SessionStart hook
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -380,6 +381,21 @@ def sanitize_session_name(name: str) -> str:
     to underscores and trim, so a project directory basename is always usable."""
     cleaned = name.strip().replace(".", "_").replace(":", "_").strip()
     return cleaned or "session"
+
+
+# The session name as tmux takes it: spaces are kept, edges included, control
+# characters are refused, and a colon is where the window part starts.
+_TARGET_RE = re.compile(r"[^:\x00-\x1f\x7f]+:@[0-9]+")
+
+
+def valid_target(target: str) -> bool:
+    """Whether ``target`` has the shape ``session:window_id``.
+
+    The shape only: whether the window exists is tmux's answer. A caller
+    passes the value on exactly as received, never trimmed, so it cannot be
+    bent into the address of another window: with a space too many, tmux
+    finds no such session."""
+    return _TARGET_RE.fullmatch(target) is not None
 
 
 def focus_window(session: str, window_id: str) -> bool:

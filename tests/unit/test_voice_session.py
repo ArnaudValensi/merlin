@@ -266,6 +266,21 @@ class TestStart:
         assert tmux.wopt(win, "@voice") == ""
         assert session._sessions == {}
 
+    def test_a_session_name_with_a_space(self, tmux, window, tts_server, fast):
+        _, win, _ = window
+        tmux("rename-session", "-t", "vs", "music lessons")
+        target = f"music lessons:{win}"
+        pages = Pages()
+
+        async def go():
+            running = await _start(target, pages)
+            assert session.get(target) is running
+            assert tmux.wopt(win, "@voice") == "on"
+            await session.stop_session(target, "bye")
+
+        asyncio.run(go())
+        assert tmux.wopt(win, "@voice") == ""
+
     def test_a_double_tap_makes_one_session(self, tmux, window, tts_server, fast):
         target, _, _ = window
         pages = Pages()
@@ -988,6 +1003,20 @@ class TestRoutes:
             "ok": True
         }
         assert cleared == [("s:@3", "@voice")]
+
+    def test_session_and_stop_take_a_session_name_with_a_space(
+        self, client, monkeypatch
+    ):
+        target = "music lessons:@3"
+        cleared = []
+        monkeypatch.setattr(
+            sweep, "unset_window_option", lambda t, n: cleared.append((t, n)) or True
+        )
+        r = client.get("/api/voice/session", params={"target": target})
+        assert r.json() == {"active": False, "target": target}
+        r = client.post("/api/voice/stop", json={"target": target})
+        assert r.json() == {"ok": True}
+        assert cleared == [(target, "@voice")]
 
 
 class TestDictationNote:

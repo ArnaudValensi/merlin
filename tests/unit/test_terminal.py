@@ -302,12 +302,9 @@ class TestTranscribeServerSideInjection:
             "",
             "merlin",
             "merlin:12",
-            "mer lin:@1",
             ":@1",
-            # Surrounding whitespace must NOT be normalised into a match: the
-            # value is taken verbatim, so these fall back rather than being
-            # trimmed to merlin:@12 and injected somewhere the page did not name.
-            " merlin:@12",
+            # Never normalised into a match: the value is taken verbatim, so
+            # these fall back rather than being trimmed to merlin:@12.
             "merlin:@12 ",
             "merlin:@12\n",
             "\tmerlin:@12",
@@ -334,10 +331,18 @@ class TestTranscribeServerSideInjection:
         inject.assert_not_called()
 
     @pytest.mark.parametrize(
-        "good", ["merlin:@12", "my-proj:@3", "proj_x:@10", "projé:@1"]
+        "good",
+        [
+            "merlin:@12",
+            "my-proj:@3",
+            "proj_x:@10",
+            "projé:@1",
+            "mer lin:@1",
+            " merlin:@12",
+        ],
     )
     def test_accepted_target_shapes_schedule_injection(self, good):
-        """Real session names (hyphen, underscore, Unicode) with a window id
+        """Real session names (hyphen, underscore, Unicode, spaces) with a window id
         answer 202 and schedule with the exact value, unchanged."""
         captured = {}
 

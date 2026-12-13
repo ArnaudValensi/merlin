@@ -149,6 +149,28 @@ def test_text_lands_in_the_window_the_recording_stopped_in(browser, server, tmux
         ctx.close()
 
 
+def test_text_lands_in_a_session_named_with_a_space(browser, server, tmux_env):
+    """Scenario A in a session tmux names with a space. Were the target judged
+    malformed, the text would come back to the page, which shows B by then."""
+    ctx, page = _open_terminal(browser, server)
+    try:
+        session = "music lessons"
+        assert _tmux(tmux_env, "new-session", "-d", "-s", session).returncode == 0
+        win_a = _new_window(tmux_env, session)
+        win_b = _new_window(tmux_env, session)
+        _switch(page, f"{session}:{win_a}", win_a)
+
+        _record_and_stop(page)
+        _switch(page, f"{session}:{win_b}", win_b)
+
+        assert _wait_for_marker(tmux_env, f"{session}:{win_a}"), (
+            "marker never reached A"
+        )
+        assert MARKER not in _capture(tmux_env, f"{session}:{win_b}")
+    finally:
+        ctx.close()
+
+
 # ---------------------------------------------------------------------------
 # B. Two pages, two sessions: each recording lands in its own window
 # ---------------------------------------------------------------------------

@@ -78,6 +78,10 @@ class TestCheck:
         }
         assert writes == []
 
+    def test_a_session_name_with_a_space_can_start(self, client, window):
+        got = self.check(client, "music lessons:@1")
+        assert got["available"] is True and got["target"] == "music lessons:@1"
+
     @pytest.mark.parametrize(
         "provider,reason",
         [

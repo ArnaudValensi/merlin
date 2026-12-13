@@ -10,7 +10,6 @@ import contextlib
 import json
 import logging
 import os
-import re
 import secrets
 import tempfile
 import time
@@ -244,14 +243,6 @@ def _unlink_safe(path: str) -> None:
         pass
 
 
-# A well-formed injection target is ``session:window_id``. Session names never
-# contain a colon (see board.sweep.sanitize_session_name), a window id is ``@``
-# plus digits, and neither part carries whitespace. The whole value must match
-# with ``fullmatch``: a value with surrounding whitespace is not normalised into
-# a match, it takes the 200 fallback, so the address is never silently rewritten.
-_TARGET_RE = re.compile(r"[^:\s]+:@\d+")
-
-
 # A page that has not taken a control frame in this long, or has this many
 # waiting, is stalled: its socket is closed, which makes the page reconnect
 # and ask for the state it missed (voice mode: ``/api/voice/session``).
@@ -444,7 +435,7 @@ async def transcribe_audio(
     tmp.write(content)
     tmp.close()
 
-    if _TARGET_RE.fullmatch(target):
+    if board_sweep.valid_target(target):
         # Server-side injection: return immediately, transcribe in background
         # and send the text straight to the target window. The target is passed
         # through exactly as received, never trimmed or otherwise rewritten.

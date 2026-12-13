@@ -418,6 +418,36 @@ def test_a_spoken_turn_goes_round_and_the_console_listens_again(
         ctx.close()
 
 
+def test_a_turn_goes_round_in_a_session_named_with_a_space(
+    browser, server, tmux_env, tts, tmp_path
+):
+    ctx, page, _ = _open(browser, server)
+    try:
+        session = "music lessons"
+        assert _tmux(tmux_env, "new-session", "-d", "-s", session).returncode == 0
+        target, _ = _agent_window(tmux_env, session, tmp_path)
+        _start_voice(page, target)
+        assert _option(tmux_env, target, "@voice") == "on"
+        _wait(
+            lambda: MARKER in _capture(tmux_env, target), 30, "the prompt never landed"
+        )
+        page.wait_for_function(
+            "() => window.__frames.some(f => f.event === 'turn_end')", timeout=30000
+        )
+        frames = page.evaluate("() => window.__frames")
+        assert all(f["target"] == target for f in frames)
+        assert any(f["event"] == "say" for f in frames)
+        page.click("#voice-console [data-act=exit]")
+        page.wait_for_selector("#voice-console", state="hidden", timeout=5000)
+        _wait(
+            lambda: _option(tmux_env, target, "@voice") == "",
+            5,
+            "@voice was not cleared",
+        )
+    finally:
+        ctx.close()
+
+
 def test_a_message_waits_for_its_end_word(browser, server, tmux_env, tts, tmp_path):
     """Pauses do not send: the pieces said are held until one ends with the
     end word, then go as one message, without it."""
