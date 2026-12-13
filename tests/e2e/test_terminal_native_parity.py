@@ -698,9 +698,9 @@ def _traced(pg) -> list[dict]:
     return traces
 
 
-def test_a_refused_mic_is_traced_and_its_notice_reloads(browser, server):
-    """Safari refuses every request of a page after one refusal: each one is
-    traced, counted, and the notice's tap reloads the page."""
+def test_a_refused_mic_is_traced_and_says_to_reopen_the_app(browser, server):
+    """iOS refuses every request after one refusal, until the app is closed:
+    each one is traced and counted, and the notice says to reopen the app."""
     ctx = browser.new_context(**DESKTOP)
     ctx.add_init_script(
         "navigator.mediaDevices.getUserMedia = () =>"
@@ -718,11 +718,14 @@ def test_a_refused_mic_is_traced_and_its_notice_reloads(browser, server):
     assert [t["seq"] for t in traces] == [1, 2]
     assert traces[0]["visibility"] == "visible"
     assert traces[0]["socket_open"] is True
-    assert "reload" in pg.text_content("#nt-notice")
+    assert "close the app" in pg.text_content("#nt-notice")
     assert "recording" not in (pg.get_attribute("#mic-btn", "class") or "")
-    with pg.expect_navigation():
-        pg.click("#nt-notice")
-    wait_native(pg)
+    # The notice stays until tapped, and a tap only closes it.
+    pg.wait_for_timeout(500)
+    url = pg.url
+    pg.click("#nt-notice")
+    assert pg.is_hidden("#nt-notice")
+    assert pg.url == url
     ctx.close()
 
 

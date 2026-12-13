@@ -328,10 +328,11 @@ reconnect rule after a phone suspension are documented in
 ### Mic refusals and the mic trace
 
 In the iOS home-screen app, Safari refuses the dictation mic now and then
-(`NotAllowedError`), and after one refusal it refuses every request of the
-page without asking again, until the page reloads. The notice says so and a
-tap on it reloads the page (`notice(..., action)` in `page.js`); the terminal
-reconnects to the same tmux, so nothing is lost.
+(`NotAllowedError`), and after one refusal it refuses every request without
+asking again. A reload does not give the mic back: on 2026-12-05 two reloads
+were each refused again within seconds, and only closing the app (swiping it
+away) and reopening it did. The block lives in the app's process, not in the
+page, so the notice says to close and reopen the app.
 
 Why the first refusal comes is not known yet (reported in December 2026,
 several times a day, with no change to the mic code since the classic
@@ -342,7 +343,8 @@ writes one line to `merlin.log`: `mic-trace granted {...}` (INFO) or
 `grep mic-trace ~/.merlin/logs/merlin.log`. What tells the cases apart:
 
 - `denials_before`: 0 for the first refusal of a page, the only one that says
-  why. The ones after it are Safari's remembered refusal.
+  why. The ones after it are the block that lasts until the app is closed (a
+  reload starts again at 0, so look at the times too).
 - `ms`: how long the request took. A few milliseconds is a refusal with no
   prompt shown; seconds is a prompt the user saw and dismissed.
 - `permission` and `permission_after`: the Permissions API's state for the
@@ -356,7 +358,7 @@ writes one line to `merlin.log`: `mic-trace granted {...}` (INFO) or
 
 The page's trace is fire and forget (`keepalive`); a lost one changes nothing.
 `tests/e2e/test_terminal_native_parity.py` covers the refused and granted
-traces and the reload.
+traces and the notice.
 
 ## Authentication
 

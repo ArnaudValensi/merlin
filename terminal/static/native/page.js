@@ -65,22 +65,15 @@
 
   let noticeTimer = null;
   // One line over the terminal, for a while (or until tapped) unless it is
-  // to stay. ``action``: what a tap on it does, besides closing it.
-  let noticeAction = null;
-  function notice(message, level, stay, action) {
+  // to stay.
+  function notice(message, level, stay) {
     noticeEl.textContent = message;
     noticeEl.className = 'nt-notice' + (level === 'error' ? ' error' : '');
     noticeEl.hidden = false;
-    noticeAction = action || null;
     clearTimeout(noticeTimer);
-    if (!stay) noticeTimer = setTimeout(() => { noticeEl.hidden = true; noticeAction = null; }, 8000);
+    if (!stay) noticeTimer = setTimeout(() => { noticeEl.hidden = true; }, 8000);
   }
-  noticeEl.addEventListener('click', () => {
-    noticeEl.hidden = true;
-    const action = noticeAction;
-    noticeAction = null;
-    if (action) action();
-  });
+  noticeEl.addEventListener('click', () => { noticeEl.hidden = true; });
   function showVoiceRefused(message) { notice(message || 'Voice input unavailable', 'warn'); }
 
   // -- the session --------------------------------------------------------------------
@@ -546,8 +539,8 @@
 
   // The mic trace: one line in merlin.log per mic request, granted or not,
   // with what the page knew when it asked. iOS refuses the mic now and then
-  // in the home-screen app, and after one refusal it refuses every request
-  // until the page reloads: only the first refusal of a page says why.
+  // in the home-screen app, and then refuses every request until the app is
+  // closed and reopened: only the first refusal says why.
   const micStats = { requests: 0, denials: 0, lastOkAt: 0, shownAt: Date.now(), lastAwayMs: null, hiddenAt: 0 };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { micStats.hiddenAt = Date.now(); return; }
@@ -795,10 +788,10 @@
       mediaRecorder.start();
       micBtn.classList.add('recording');
     } catch (err) {
-      // Once refused, Safari refuses every request of the page without asking
-      // again: a reload is what gives the mic back.
+      // Once refused, iOS refuses every request without asking again, and a
+      // reload does not help (measured 2026-12-05): only closing the app does.
       if (err.name === 'NotAllowedError') {
-        notice('Microphone denied: tap here to reload and ask again', 'error', true, () => location.reload());
+        notice('Microphone blocked by iOS: close the app (swipe it away) and reopen it', 'error', true);
       } else notice('Mic error: ' + err.message, 'error');
     }
   });
