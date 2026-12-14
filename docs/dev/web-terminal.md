@@ -557,11 +557,12 @@ price of rewinding the page's confirmed rows when the window grows back.
 - `page.js`: the page around the engine, through the seams the rest of
   Merlin uses: `window.MerlinTerminal`
   (`switchSession`, `currentSession`, `currentWindow`, `currentTarget`,
-  `focus`, `notice`, `lastPasteResult`, `probeStats`) for the Sessions panel,
-  the bell, the voice console and the Apps panel; the `merlin:terminal-window`
-  and `merlin:terminal-socket` events; the deep link and the push-tap relay;
-  no window tabs (the founder dropped them: the bridge's `windows` frames are
-  still sent, and the page ignores them); the paste button (the clipboard
+  `focus`, `notice`, `dictating`, `lastPasteResult`, `probeStats`) for the
+  Sessions panel, the bell, the voice console, the Read button and the Apps
+  panel; the `merlin:terminal-window`, `merlin:terminal-windows` (the bridge's
+  `windows` frame: each window of the session and its agent state, which the
+  Read button follows) and `merlin:terminal-socket` events; the deep link and
+  the push-tap relay; no window tabs (the founder dropped them); the paste button (the clipboard
   ladder), a right-click without a selection (with one, it is the browser's
   menu, so Copy is native; never on a touch screen, where a long press
   selects), image paste, the upload button and drag and drop typing the

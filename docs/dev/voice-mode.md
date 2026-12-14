@@ -40,9 +40,12 @@ modules (`mount_module(voice, "voice")` in `main.py`, API under `/api/voice`):
 | `voice/speech.py` | `speakable()` and `Chunker`: markdown to spoken text, sentence-sized pieces |
 | `voice/transcript.py` | The transcript reader (the Codex seam) and `find_transcript()` |
 | `voice/session.py` | `VoiceSession` per window, the audio store, start refusals, the registry |
+| `voice/reading.py` | Reading the last answer aloud without a session: the readings held, their audio |
 | `voice/routes.py` | `/api/voice/*` |
 | `voice/static/voice-core.js` | The console's model (modes, clip queue, resync), pure, node tested |
 | `voice/static/voice-console.js`, `.css` | The console: DOM, VAD, mic, playback, earcons, canvas |
+| `voice/static/voice-read-core.js` | The Read button's model (order, window of downloads, retries, stuck sound), pure, node tested |
+| `voice/static/voice-read.js` | The Read button: what it shows, the playback, the screen lock |
 | `voice/static/vendor/` | Silero VAD (`vad-web` 0.0.30) and `onnxruntime-web` 1.22.0, pinned, with sha256 in `README.md` |
 | `terminal/hooks/agent-voice-context.sh` | The `UserPromptSubmit` hook that injects the voice instructions |
 | `tools/kokoro-tts-server.py` | The reference TTS server (a separate script, never imported) |
@@ -339,6 +342,9 @@ outbox, so a stalled page never blocks the others); the page filters by
 | `POST /api/voice/answer` `{target, yes}` | Yes sends Enter, No sends Escape (and writes `idle`) |
 | `POST /api/voice/interrupt` `{target}` | Stop agent: drop every answer waiting, send Escape |
 | `GET /api/voice/audio/{id}` | A clip's audio |
+| `GET /api/voice/readable?target=` | Whether this window has a last answer to read aloud, and why not (no session needed) |
+| `POST /api/voice/read` `{target, lang}` | Take the last answer now: `{id, pieces}`, or 409 with the reason |
+| `GET /api/voice/read/{id}/{index}` | One piece's audio, synthesized when first asked; 404 unknown, 502 with the voice service's public sentence |
 
 ## The console
 
@@ -562,6 +568,68 @@ request while muted, one live and enabled track, and the audio session kept;
 `window.MerlinVoiceTimings` and checks the reminder stays quiet muted and comes
 back unmuted.
 
+## Reading the last answer
+
+The Read button (`#read-btn`, after the Voice button) reads the last answer of
+the shown window's agent aloud: one tap reads, another stops. It is not a
+session: no `@voice`, no task, no control frame, no microphone, nothing told to
+the agent. The hooks check (`voice_hooks_installed`) does not apply either, only
+what a session and a reading both need (`session.speakable_window`: a playable
+voice, a window that runs Claude Code). Out of scope: an older answer, a pause,
+a locked phone, Codex.
+
+**The last answer** (`transcript.last_answer`) is the last run of consecutive
+`assistant_text` events: a prompt, a tool call or the end of a turn ends a run.
+After a turn it is the final text, without what was said between tools; on `ask`
+it is the text that leads to the question. While `@agent_state` is `busy` the
+running turn does not count, its text may be a remark before a tool: the answer
+is the last run before the last `user_prompt` or `turn_end`, whichever is later
+(a background task's notification starts a turn without a `user_prompt` event).
+
+**The file is read from its end**, through the same reader (`open_reader` at an
+offset), since a transcript can weigh hundreds of megabytes: the last 512 KB
+(`TAIL_START`), then four times more until an event comes before the run, which
+proves it is whole. Past 64 MB (`TAIL_CAP`) there is no answer to read. The
+first partial line of a window is skipped, so a run that starts in it reaches
+the window's beginning, and the window grows.
+
+**The page pulls, the server synthesizes on demand** (`voice/reading.py`).
+`POST /read` cuts the answer with `speakable()` and one `Chunker`, as a session
+does, and keeps the pieces under an unguessable id; each `GET` synthesizes its
+piece, once while its audio is held, and two requests at once share one
+synthesis. What is not listened to is never synthesized. At most 16 readings are
+held, 10 minutes after their last use, and their audio sits in an `AudioStore`
+of its own (32 MB), so a reading never evicts a conversation's clip. A failure
+is not kept, and the log gets its public sentence only: a voice server may quote
+the text it was given.
+
+**The button** is hidden until `/readable` says yes. The page asks when it shows
+another window (`merlin:terminal-window`), when the shown window's agent state
+changes (`merlin:terminal-windows`, the bridge's `windows` frame) and when the
+socket is back; only the latest question counts, and any error hides the button
+(a page newer than its server gets a 404). One reading per page: it goes on when
+the page shows another window, and the button then stays to stop it. An open
+console, in either view, hides the button.
+
+**The playback.** The tap creates the reading's own `AudioContext`, closed at
+its end: one that iOS left stuck after a lock never serves twice. The audio
+session is `playback` meanwhile, so the silent switch does not mute it, and
+`auto` after. There is no gain: no open microphone to make up for. One download
+at a time, at most two pieces ahead of the one that plays, each scheduled on the
+context's clock right after the one before. A failed download is tried twice
+more, then the reading stops with the server's sentence in the terminal's
+notice. A screen lock is held while it reads. When the context's clock stops, or
+a piece does not end when due, the page wakes the context, and after 5 s stops
+the reading rather than show one in silence.
+
+**The microphone wins.** Dictation (before its `getUserMedia`) and the console
+(`show()`, before it asks for the mic) call `MerlinRead.stop()`, which gives the
+audio session back at once; a reading does not start while dictation records
+(`MerlinTerminal.dictating()`).
+
+Everything a reading holds goes in one place, `end()` in `voice-read.js`,
+however it ends.
+
 ## The reference server
 
 `tools/kokoro-tts-server.py` is a PEP 723 script (`uv run --script`), stdlib
@@ -608,9 +676,12 @@ Ti: ready in about 2 s with the files present, a sentence synthesized in about
   and refusals through an injected `httpx.MockTransport`, the warm-up, the server's download and preflight,
   `speakable`/`Chunker`, the reader on real transcript lines, the hooks against
   a private tmux server, the session lifecycle and bounds, the console server
-  side), `tests/js/voice-core.test.js` (the console model).
+  side, the last answer and its routes), `tests/js/voice-core.test.js` (the
+  console model), `tests/js/voice-read-core.test.js` (the Read button's).
 - E2E: `tests/e2e/test_voice_console.py`: Chromium's fake mic plays a spoken
   WAV so the real VAD fires, `MERLIN_TRANSCRIBE_FAKE` for transcription, a fake
   TTS server, a fake agent writing a Claude transcript.
+  `tests/e2e/test_voice_read.py`: the Read button, with clips whose lengths say
+  which piece is heard.
 - Tests never write the real `~/.claude/settings.json`: the e2e servers run on
   their own `HOME`, the unit tests redirect the settings path.

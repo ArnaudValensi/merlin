@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from board import sweep
 
-from . import session, tts
+from . import reading, session, tts
 
 URL_SLUG = "voice"
 # The console and the vendored VAD, at /static/voice.
@@ -243,6 +243,52 @@ async def api_audio(clip_id: str):
     found = session.find_clip(clip_id)
     if found is None:
         return JSONResponse({"error": "No such clip"}, status_code=404)
+    data, content_type = found
+    return Response(
+        data, media_type=content_type, headers={"Cache-Control": "no-store"}
+    )
+
+
+# -- reading the last answer, without a session (voice/reading.py) ------------
+
+
+@api_router.get("/readable")
+async def api_readable(target: str):
+    """Whether this window has a last answer to read aloud, and why not."""
+    if not sweep.valid_target(target):
+        return _bad_target()
+    try:
+        await reading.check(target)
+    except session.StartRefused as e:
+        return {"available": False, "reason": str(e)}
+    return {"available": True, "reason": None}
+
+
+class ReadBody(Target):
+    lang: str = "en"
+
+
+@api_router.post("/read")
+async def api_read(body: ReadBody):
+    """Take the window's last answer as it is now. The page then asks for its
+    pieces one by one; nothing is synthesized before."""
+    if not sweep.valid_target(body.target):
+        return _bad_target()
+    try:
+        reading_id, pieces = await reading.start(body.target, _lang(body.lang))
+    except session.StartRefused as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
+    return {"id": reading_id, "pieces": pieces}
+
+
+@api_router.get("/read/{reading_id}/{index}")
+async def api_read_piece(reading_id: str, index: int):
+    try:
+        found = await reading.audio(reading_id, index)
+    except tts.TtsError as e:
+        return JSONResponse({"error": e.public}, status_code=502)
+    if found is None:
+        return JSONResponse({"error": "No such reading"}, status_code=404)
     data, content_type = found
     return Response(
         data, media_type=content_type, headers={"Cache-Control": "no-store"}

@@ -947,14 +947,11 @@ async def start_session(
         return session
 
 
-async def preflight(target: str) -> tuple[tts.TtsConfig, str]:
-    """What start checks before it touches the window: the voice server is
-    configured with a format the browser plays, the window exists and runs
-    Claude Code, the hooks are current. Returns the config and the provider,
-    or raises StartRefused with the reason. The Voice button asks this when
-    the page shows a window, to say why it cannot start there."""
-    from lib import skills
-
+async def speakable_window(target: str) -> tuple[tts.TtsConfig, dict[str, str]]:
+    """What speaking for a window needs, conversation or reading
+    (``voice/reading.py``): a voice server configured with a format the
+    browser plays, and a window that exists and runs Claude Code. Returns the
+    config and the window's options, or raises StartRefused."""
     if not sweep.valid_target(target):
         raise StartRefused("Not a terminal window")
     config = tts.tts_config()
@@ -972,12 +969,23 @@ async def preflight(target: str) -> tuple[tts.TtsConfig, str]:
         raise StartRefused("Voice mode works with Claude Code only for now")
     if provider != "claude":
         raise StartRefused("No Claude Code session in this window")
+    return config, window
+
+
+async def preflight(target: str) -> tuple[tts.TtsConfig, str]:
+    """What start checks before it touches the window: it can be spoken for
+    (``speakable_window``) and the hooks are current. Returns the config and
+    the provider, or raises StartRefused with the reason. The Voice button
+    asks this when the page shows a window, to say why it cannot start there."""
+    from lib import skills
+
+    config, window = await speakable_window(target)
     if not await asyncio.to_thread(skills.voice_hooks_installed):
         raise StartRefused(
             "Merlin's agent hooks are missing or out of date: "
             "merlin config agent-state-hooks auto, then restart Merlin and the agent"
         )
-    return config, provider
+    return config, window["@agent_provider"]
 
 
 async def _new_session(

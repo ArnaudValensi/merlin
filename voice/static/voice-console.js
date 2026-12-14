@@ -880,6 +880,8 @@ function initVoiceConsole() {
     // changed when it completes, disposes what it made and stops there.
 
     function show() {
+        // Before the mic is asked for: the last answer being read aloud stops.
+        if (window.MerlinRead) window.MerlinRead.stop();
         root.hidden = false;
         view = savedView();
         applyView();

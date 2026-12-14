@@ -9,8 +9,9 @@
  * its height never moves with the state, only to show what would not fit.
  */
 
-/* The Voice button in the status bar, a sibling of the mic button. */
-#voice-btn {
+/* The Voice and Read buttons in the status bar, siblings of the mic button. */
+#voice-btn,
+#read-btn {
     position: relative;
     background: none;
     border: 1px solid var(--border);
@@ -22,9 +23,23 @@
     align-items: center;
     height: 24px;
 }
-#voice-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
+#voice-btn:hover,
+#read-btn:hover { color: var(--text-primary); border-color: var(--text-muted); }
 #voice-btn:not(.voice-mode-unavailable) { color: var(--accent-green); border-color: color-mix(in srgb, var(--accent-green) 35%, transparent); }
 #voice-btn.voice-mode-unavailable { opacity: 0.45; }
+
+/* Read the last answer (voice-read.js): the speaker, pulsing while the voice
+   loads, then a stop sign while it reads. Never next to an open console, which
+   speaks by itself. */
+#read-btn[hidden],
+body.voice-console-open #read-btn,
+body.voice-console-docked #read-btn { display: none; }
+#read-btn .read-stop { display: none; }
+#read-btn[data-look="reading"] .read-speaker { display: none; }
+#read-btn[data-look="reading"] .read-stop { display: block; }
+#read-btn[data-look="loading"],
+#read-btn[data-look="reading"] { color: var(--accent-blue); border-color: var(--accent-blue); }
+#read-btn[data-look="loading"] { animation: pulse-mic 1s ease-in-out infinite; }
 
 #voice-console {
     --vc-sig: var(--text-secondary);
@@ -505,6 +520,7 @@ body.voice-console-docked #auto-enter-btn { display: none; }
     #voice-console .vc-mode-name,
     #voice-console .vc-btn,
     #voice-console .vc-view,
-    #voice-console .vc-lang button { animation: none !important; transition: none; }
+    #voice-console .vc-lang button,
+    #read-btn { animation: none !important; transition: none; }
     .vc-notice { transition: none; }
 }

@@ -243,6 +243,72 @@ def open_reader(
     raise UnsupportedProvider(provider)
 
 
+# The last answer is looked for in a window at the end of the file, grown until
+# the whole answer is in it: transcripts reach hundreds of megabytes, and an
+# answer almost always starts in the last few hundred kilobytes. Past the cap
+# there is no answer to read.
+TAIL_START = 512 * 1024
+TAIL_CAP = 64 * 1024 * 1024
+TAIL_GROWTH = 4
+
+
+def _last_run(events: list[Event], busy: bool) -> tuple[list[str], bool]:
+    """The last run of text in ``events``, and whether it is whole: something
+    comes before it. While the agent is busy the running turn does not count:
+    only what precedes its start (the last prompt or end of turn) does."""
+    end = len(events)
+    if busy:
+        while end and events[end - 1].kind not in ("user_prompt", "turn_end"):
+            end -= 1
+        end = max(end - 1, 0)
+    while end and events[end - 1].kind != "assistant_text":
+        end -= 1
+    start = end
+    while start and events[start - 1].kind == "assistant_text":
+        start -= 1
+    return [e.text for e in events[start:end]], start > 0
+
+
+def _tail_events(provider: str, path: Path, size: int, window: int) -> list[Event]:
+    """The events of the last ``window`` bytes of the first ``size`` ones,
+    from the first line that starts in them."""
+    start = max(size - window, 0)
+    if start:
+        with open(path, "rb") as f:
+            f.seek(start - 1)  # a line that starts right at the window is kept
+            f.readline(window + 1)
+            start = f.tell()
+    reader = open_reader(provider, path, offset=start)
+    events: list[Event] = []
+    for _ in range(max(size - start, 0) // MAX_READ + 1):
+        events += reader.poll()
+    return events
+
+
+def last_answer(provider: str, path: Path | str, busy: bool = False) -> list[str]:
+    """The text blocks of the agent's last answer: the last consecutive
+    ``assistant_text`` events, with no prompt, tool call or end of turn between
+    them. ``busy``: a turn is running, and its text may be a remark before a
+    tool, so the answer is the last one before it. Empty when there is none.
+
+    Read from the end of the file, never whole. Blocking: run it off the event
+    loop."""
+    path = Path(path)
+    window = TAIL_START
+    while True:
+        try:
+            size = path.stat().st_size
+            events = _tail_events(provider, path, size, window)
+        except OSError:
+            return []
+        run, whole = _last_run(events, busy)
+        if whole or size <= window:
+            return run
+        if window >= TAIL_CAP:
+            return []
+        window = min(window * TAIL_GROWTH, TAIL_CAP)
+
+
 _CONV_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 

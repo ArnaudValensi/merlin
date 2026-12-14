@@ -377,6 +377,28 @@ long output stay in the terminal: the voice says so instead of reading them.
   the console catches up when it reconnects. After a reload, tap once to give
   it the audio and the microphone back.
 
+### Read the last answer aloud
+
+To hear an answer that is already there, without a conversation, tap the
+**speaker** button next to the Voice button: Merlin reads the last answer of the
+window's agent aloud, from its beginning. Tap again to stop. There is no console
+and no microphone, and nothing is sent to the agent.
+
+- The button shows up when the window's Claude Code agent has an answer to read.
+  While the agent works, it reads the answer before; when the agent asks you
+  something, it reads what leads to the question.
+- It pulses while the voice loads, then turns into a stop sign. You can look at
+  another window while it reads: the button stays there to stop it.
+- It speaks the language of the **EN / FR** picker. Code and tables stay in the
+  terminal, as in voice mode.
+- Dictation and voice mode stop it: the microphone comes first.
+- On a phone the silent switch does not mute it, and the screen stays on while it
+  reads. Locking the phone cuts the sound.
+
+It needs the same voice as voice mode (below), and nothing else.
+
+### What voice mode needs
+
 Voice mode needs three things, and the button, dimmed, says which is missing:
 
 1. **A voice**. On Merlin Cloud there is nothing to set up: voice mode speaks

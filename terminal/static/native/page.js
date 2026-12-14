@@ -157,6 +157,10 @@
         case 'pong': onPong(); break;
         case 'session': onSession(msg); break;
         case 'sessions-changed': refreshBoard(); break;
+        // The session's windows and their agent states.
+        case 'windows':
+          document.dispatchEvent(new CustomEvent('merlin:terminal-windows', { detail: { windows: msg.windows } }));
+          break;
         // A background transcription (the 202 path) was lost after the page
         // was told it was accepted.
         case 'voice_error': showVoiceRefused(msg.message); break;
@@ -496,6 +500,8 @@
     notice: showVoiceRefused,
     focus: () => input.focus(),
     currentTarget: target,
+    // The microphone is dictation's, from the tap that asks for it.
+    dictating: () => micAsked || !!(mediaRecorder && mediaRecorder.state === 'recording'),
     probeStats: () => Object.assign({}, probeStats),
   };
   window.MerlinNativeTerminalPage = { engine, input, toolbar, modifiers, current: () => current, notice };
@@ -516,6 +522,7 @@
   const micLang = $('mic-lang');
   const autoEnterBtn = $('auto-enter-btn');
   let mediaRecorder = null;
+  let micAsked = false;
   let audioChunks = [];
   let voiceRetryPending = false;
   const voiceAvailable = !!config.voiceAvailable;
@@ -750,6 +757,9 @@
         notice('Voice requires HTTPS: the mic API is unavailable over HTTP', 'error');
         return;
       }
+      // The microphone wins over an answer being read: stopped, and the audio
+      // session given back, before getUserMedia.
+      if (window.MerlinRead) window.MerlinRead.stop();
       const before = micContext();
       micStats.requests++;
       const startedAt = performance.now();
@@ -759,11 +769,14 @@
         try { navigator.audioSession.type = 'auto'; } catch (e) { /* not settable */ }
       }
       let stream;
+      micAsked = true;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (err) {
         traceMic(before, startedAt, err);
         throw err;
+      } finally {
+        micAsked = false;
       }
       traceMic(before, startedAt, null);
       audioChunks = [];

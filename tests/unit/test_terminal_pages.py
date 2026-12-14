@@ -34,6 +34,7 @@ CHROME_IDS = [
     "mic-lang",
     "auto-enter-btn",
     "voice-btn",
+    "read-btn",
     "toolbar-toggle",
     "notif-btn",
     "sessions-btn",
@@ -60,10 +61,14 @@ def test_the_terminal_page_carries_its_chrome():
         assert html.count(f'id="{element}"') == 1, element
     # The voice button reads its capability from the page context.
     assert re.search(r'id="voice-btn"[^>]*data-mode="[^"]+"', html, re.S)
+    # Hidden until the server says there is an answer to read.
+    assert re.search(r'id="read-btn"[^>]* hidden>', html)
     for script in (
         "board/board.js",
         "notifications/notifications.js",
         "folder-picker.js",
+        "/static/voice/voice-read-core.js",
+        "/static/voice/voice-read.js",
         "/static/terminal/native/page.js",
     ):
         assert html.count(script) == 1, script
