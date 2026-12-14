@@ -113,9 +113,28 @@ def browser():
 
 
 # What the page did with the phone: the audio contexts, the clips started on
-# them, the audio session (Safari's, stubbed), the mic and the screen lock.
+# them, the audio session (Safari's, stubbed), the mic and the screen lock. And
+# what it knows of the windows: the last `windows` frame, and every /readable
+# question, settled once the page has acted on its answer (a task of its own,
+# after the promise callbacks of the answer).
 SPY = """(() => {
-    const spy = window.__spy = { contexts: [], starts: [], mic: [], sessions: [], locks: 0 };
+    const spy = window.__spy = { contexts: [], starts: [], mic: [], sessions: [], locks: 0, windows: [], asks: [] };
+    document.addEventListener("merlin:terminal-windows", (e) => { spy.windows = e.detail.windows; });
+    const fetch = window.fetch;
+    window.fetch = async (url, options) => {
+        if (!String(url).includes("/api/voice/readable")) return fetch(url, options);
+        const target = new URL(url, location.href).searchParams.get("target");
+        const ask = { target: target, status: 0, settled: false };
+        const settle = () => setTimeout(() => { ask.settled = true; });
+        spy.asks.push(ask);
+        let res;
+        try { res = await fetch(url, options); } catch (e) { settle(); throw e; }
+        ask.status = res.status;
+        if (!res.ok) { settle(); return res; }
+        const json = res.json.bind(res);
+        res.json = () => json().finally(settle);
+        return res;
+    };
     window.AudioContext = class extends AudioContext {
         constructor(...a) { super(...a); spy.contexts.push(this); }
     };
@@ -170,6 +189,24 @@ class Page:
     def shown(self, want=True):
         self.page.wait_for_selector(
             "#read-btn", state="visible" if want else "hidden", timeout=10000
+        )
+
+    def settled(self, target, state=None):
+        """Until the page shows ``target``, has seen its agent in ``state``, and
+        has acted on the answer to every question it asked, the last one
+        about that window. The question a frame raises is asked as the
+        frame is dispatched, so none is missed in between."""
+        self.page.wait_for_function(
+            """([target, state]) => {
+                const { asks, windows } = window.__spy;
+                const shown = windows.find(w => target.endsWith(":" + w.id));
+                return window.MerlinTerminal.currentTarget() === target
+                    && (state === null || (shown && shown.state === state))
+                    && asks.length > 0 && asks.at(-1).target === target
+                    && asks.every(a => a.settled);
+            }""",
+            arg=[target, state],
+            timeout=10000,
         )
 
     def tap(self):
@@ -277,7 +314,8 @@ def test_a_tap_reads_the_whole_answer_in_order(terminal, agent, tts, tmux_env, s
         f"{server}/api/voice/readable", params={"target": agent.target}
     )
     assert asked.json()["available"] is False
-    terminal.shown(False)
+    terminal.settled(agent.target, "busy")
+    assert not page.is_visible("#read-btn")
 
     said = _sentences(5)
     agent.ends(" ".join(said))
@@ -369,8 +407,8 @@ def test_the_reading_outlives_a_window_switch(terminal, agent, tts, tmux_env):
     other = _window(tmux_env, agent.target.split(":")[0])
     terminal.tap()
     terminal.look("reading")
-    with page.expect_response(re.compile("/api/voice/readable")):
-        _switch(page, other)
+    _switch(page, other)
+    terminal.settled(other)
     _pump(page, lambda: len(tts.inputs) >= 5, "the reading did not go on")
     assert page.is_visible("#read-btn .read-stop")
     terminal.tap()
@@ -386,33 +424,53 @@ def test_a_late_answer_for_the_window_left_is_ignored(terminal, agent, tmux_env)
     _answered(agent, terminal, 1)
     other = _window(tmux_env, agent.target.split(":")[0])
     _switch(page, other)
-    terminal.shown(False)
+    terminal.settled(other)
+    assert not page.is_visible("#read-btn")
 
     held = []
     asks = re.compile(f"/api/voice/readable.*{quote(agent.target, safe='')}$")
     page.route(asks, lambda route: held.append(route))
     _switch(page, agent.target)
     _pump(page, lambda: held, "the page never asked")
-    with page.expect_response(re.compile("/api/voice/readable")):
-        _switch(page, other)
+    _switch(page, other)
+    page.wait_for_function(
+        "t => { const a = window.__spy.asks.at(-1); return a.target === t && a.settled; }",
+        arg=other,
+    )
+    assert terminal.spy("asks.filter(a => !a.settled).length") == len(held)
     for route in held:
         route.fulfill(json={"available": True, "reason": None})
-    page.wait_for_timeout(300)
+    terminal.settled(other)
     assert not page.is_visible("#read-btn")
 
 
-def test_a_server_without_the_routes_shows_no_button(terminal, agent):
-    """The live page gets new files before its server restarts."""
-    page = terminal.page
+def test_a_server_without_the_routes_shows_no_button(
+    browser, server, tts, tmux_env, tmp_path
+):
+    """The live page gets new files before its server restarts. The route is
+    missing from the page's first question on."""
+    opened = Page(browser, server)
+    page = opened.page
     page.route(
         re.compile("/api/voice/readable"),
         lambda route: route.fulfill(status=404, json={"detail": "Not Found"}),
     )
-    with page.expect_response(re.compile("/api/voice/readable")):
-        agent.begins()
-        agent.ends("An answer.")
-    page.wait_for_timeout(300)
-    assert not page.is_visible("#read-btn")
+    try:
+        open_terminal(page, server)
+        made = Agent(tmux_env, page, tmp_path)
+        _switch(page, made.target)
+        made.begins()
+        made.ends("An answer.")
+        # There is an answer: only the missing route hides the button.
+        real = page.request.get(
+            f"{server}/api/voice/readable", params={"target": made.target}
+        )
+        assert real.json()["available"] is True
+        opened.settled(made.target, "done")
+        assert {a["status"] for a in opened.spy("asks")} == {404}
+        assert not page.is_visible("#read-btn")
+    finally:
+        opened.ctx.close()
 
 
 def test_dictation_stops_the_reading_before_the_mic(terminal, agent, tts):
