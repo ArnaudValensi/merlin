@@ -2,6 +2,14 @@
 
 All notable user-facing changes to Merlin are documented in this file.
 
+## v0.47.0 (2026-12-14)
+
+### Added
+- **Read the last answer aloud**: A speaker button next to the Voice button reads the agent's last answer in the terminal, without voice mode and without the microphone. Tap again to stop. It uses the same voice as voice mode.
+
+### Fixed
+- **Microphone blocked on iPhone**: When iOS refuses the microphone, the message now says what works: close the app and reopen it. It stays until you tap it.
+
 ## v0.46.1 (2026-12-13)
 
 ### Fixed
